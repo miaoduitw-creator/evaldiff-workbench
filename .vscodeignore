@@ -1,6 +1,6 @@
 .github/**
 .gitignore
-test_diff_engine.mjs
+test_*.mjs
 *.vsix
 backups/**
 *.bak

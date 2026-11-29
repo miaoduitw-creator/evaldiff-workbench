@@ -842,11 +842,29 @@ function generateCsvReport(diffResult, reviews = {}) {
   return lines.join('\n');
 }
 
+function generateMarkdownPrBadge(diffResult) {
+  const s = diffResult.summary;
+  const regPct = round((s.regressionRate || 0) * 100, 1);
+  const winPct = round((s.winRate || 0) * 100, 1);
+  const scoreStr = s.avgScoreDelta !== null ? `${s.avgScoreDelta > 0 ? '+' : ''}${s.avgScoreDelta}` : 'N/A';
+  const latStr = s.avgLatencyDeltaMs !== null ? `${s.avgLatencyDeltaMs > 0 ? '+' : ''}${s.avgLatencyDeltaMs} ms` : 'N/A';
+  const scopeNote = s.freeTierCapped
+    ? `${s.totalCases} of ${s.totalAvailableCases} cases (Free tier)`
+    : `${s.totalCases} cases`;
+  return [
+    '### EvalDiff Local Regression Check',
+    `- **Files**: \`${s.baselineFile}\` → \`${s.candidateFile}\``,
+    `- **Scope**: ${scopeNote} | **Regressions**: ${s.regressions} (${regPct}%) | **Improvements**: ${s.improvements} (${winPct}%)`,
+    `- **Avg Score Δ**: \`${scoreStr}\` | **Avg Latency Δ**: \`${latStr}\``,
+    '- *Verified 100% locally with [EvalDiff](https://evaldiff.miaodui.workers.dev/)*'
+  ].join('\n');
+}
+
 function isValidProLicense(licenseKey) {
   if (!licenseKey || typeof licenseKey !== 'string') {
     return false;
   }
-  return /^EVALDIFF-PRO-[A-Z0-9]{4}-[A-Z0-9]{4}$/i.test(licenseKey.trim());
+  return /^(EVALDIFF-PRO|EVD-SOLO|EVD-TEAM)-[A-Z0-9]{4}-[A-Z0-9]{4}/i.test(licenseKey.trim());
 }
 
 module.exports = {
@@ -860,5 +878,6 @@ module.exports = {
   queryDiffCases,
   generateHtmlReport,
   generateCsvReport,
+  generateMarkdownPrBadge,
   isValidProLicense
 };

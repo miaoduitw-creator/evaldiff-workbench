@@ -2,7 +2,7 @@
   "name": "evaldiff-workbench",
   "displayName": "EvalDiff: AI Eval JSONL Diff & Regression Workbench",
   "description": "100% local, strictly read-only streaming JSONL diff & regression workbench for LLM evaluations in VS Code, Cursor, Windsurf, and Antigravity. Spot score regressions, latency/token deltas, and review Pass/Fail without OOM crashes.",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "publisher": "miaodui",
   "icon": "icon.png",
   "license": "MIT",
@@ -41,7 +41,9 @@
   "activationEvents": [
     "onCommand:evaldiff.compareJsonl",
     "onCommand:evaldiff.inspectSingleJsonl",
-    "onCommand:evaldiff.exportHtmlReport"
+    "onCommand:evaldiff.exportHtmlReport",
+    "onCommand:evaldiff.activateLicense",
+    "onCommand:evaldiff.manageLicense"
   ],
   "contributes": {
     "commands": [
@@ -56,6 +58,14 @@
       {
         "command": "evaldiff.exportHtmlReport",
         "title": "EvalDiff: Export Regression Report (HTML) [Pro]"
+      },
+      {
+        "command": "evaldiff.activateLicense",
+        "title": "EvalDiff: Activate Pro License Key"
+      },
+      {
+        "command": "evaldiff.manageLicense",
+        "title": "EvalDiff: License Status / Deactivate"
       }
     ],
     "menus": {
@@ -107,24 +117,24 @@
           "default": 100,
           "minimum": 10,
           "maximum": 100,
-          "description": "Maximum cases compared in Free mode (capped at 100; unlocked in Pro)."
-        },
-        "evaldiff.proLicenseKey": {
-          "type": "string",
-          "default": "",
-          "description": "Optional EvalDiff Pro license key from Polar.sh (format: EVALDIFF-PRO-XXXX-XXXX) to unlock unlimited dataset diffing and HTML/CSV report export."
+          "description": "Maximum cases compared in Free mode (capped at 100; unlocked when Pro license is activated)."
         },
         "evaldiff.polarCheckoutUrl": {
           "type": "string",
-          "default": "https://evaldiff.miaodui.workers.dev/#pricing",
-          "description": "EvalDiff Pro checkout / pricing URL opened when clicking Unlock Pro."
+          "default": "https://buy.polar.sh/polar_cl_nMSyyPwti0sOEmPtdC78FyS0rcU7BnEvuJz0f3VQXpq",
+          "description": "Polar.sh Solo Pro ($29/yr) checkout URL."
+        },
+        "evaldiff.polarTeamCheckoutUrl": {
+          "type": "string",
+          "default": "https://buy.polar.sh/polar_cl_mOSAPBcVhNeTAbunDHuWjUvrujdvKykymqEDk2nmSat",
+          "description": "Polar.sh Team 5-Seat ($99/yr) checkout URL."
         }
       }
     }
   },
   "scripts": {
-    "test": "node test_diff_engine.mjs",
-    "check": "node --check src/diffEngine.js && node --check src/extension.js"
+    "test": "node test_diff_engine.mjs && node test_license_manager.mjs",
+    "check": "node --check src/diffEngine.js && node --check src/licenseManager.js && node --check src/extension.js"
   },
   "dependencies": {}
 }
