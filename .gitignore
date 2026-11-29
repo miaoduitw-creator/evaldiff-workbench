@@ -1,0 +1,9 @@
+node_modules/
+*.vsix
+.env
+.env.*
+backups/
+*.bak
+.DS_Store
+Thumbs.db
+*.log

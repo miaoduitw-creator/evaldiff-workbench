@@ -1,0 +1,130 @@
+{
+  "name": "evaldiff-workbench",
+  "displayName": "EvalDiff: AI Eval JSONL Diff & Regression Workbench",
+  "description": "100% local, strictly read-only streaming JSONL diff & regression workbench for LLM evaluations in VS Code, Cursor, Windsurf, and Antigravity. Spot score regressions, latency/token deltas, and review Pass/Fail without OOM crashes.",
+  "version": "0.1.0",
+  "publisher": "miaodui",
+  "icon": "icon.png",
+  "license": "MIT",
+  "homepage": "https://evaldiff.miaodui.workers.dev",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/miaoduitw-creator/evaldiff-workbench"
+  },
+  "bugs": {
+    "url": "https://github.com/miaoduitw-creator/evaldiff-workbench/issues"
+  },
+  "engines": {
+    "vscode": "^1.85.0"
+  },
+  "categories": [
+    "Visualization",
+    "Testing",
+    "Machine Learning",
+    "Data Science"
+  ],
+  "keywords": [
+    "ai eval",
+    "llm eval",
+    "jsonl",
+    "jsonl diff",
+    "regression testing",
+    "promptfoo",
+    "openai evals",
+    "langsmith",
+    "cursor",
+    "vibe coding",
+    "side-by-side diff",
+    "read-only"
+  ],
+  "main": "./src/extension.js",
+  "activationEvents": [
+    "onCommand:evaldiff.compareJsonl",
+    "onCommand:evaldiff.inspectSingleJsonl",
+    "onCommand:evaldiff.exportHtmlReport"
+  ],
+  "contributes": {
+    "commands": [
+      {
+        "command": "evaldiff.compareJsonl",
+        "title": "EvalDiff: Compare Two Eval JSONL Files (Baseline vs Candidate)"
+      },
+      {
+        "command": "evaldiff.inspectSingleJsonl",
+        "title": "EvalDiff: Inspect Single Eval JSONL File (Read-Only)"
+      },
+      {
+        "command": "evaldiff.exportHtmlReport",
+        "title": "EvalDiff: Export Regression Report (HTML) [Pro]"
+      }
+    ],
+    "menus": {
+      "explorer/context": [
+        {
+          "command": "evaldiff.compareJsonl",
+          "when": "resourceExtname == .jsonl",
+          "group": "navigation@100"
+        },
+        {
+          "command": "evaldiff.inspectSingleJsonl",
+          "when": "resourceExtname == .jsonl",
+          "group": "navigation@101"
+        }
+      ]
+    },
+    "configuration": {
+      "title": "EvalDiff Workbench",
+      "properties": {
+        "evaldiff.pageSize": {
+          "type": "integer",
+          "default": 50,
+          "minimum": 10,
+          "maximum": 200,
+          "description": "Number of diff rows sent to the Webview per page (Anti-OOM pagination)."
+        },
+        "evaldiff.maxFileSizeMB": {
+          "type": "integer",
+          "default": 200,
+          "minimum": 10,
+          "maximum": 500,
+          "description": "Maximum allowed JSONL file size in MB before triggering the pre-read safety circuit breaker."
+        },
+        "evaldiff.maxBufferedMB": {
+          "type": "integer",
+          "default": 64,
+          "minimum": 8,
+          "maximum": 256,
+          "description": "Maximum buffered memory in MB inside the Extension Host during streaming parse."
+        },
+        "evaldiff.scoreRegressionThreshold": {
+          "type": "number",
+          "default": 0.001,
+          "minimum": 0,
+          "description": "Minimum absolute score difference to classify a case as regression or improvement."
+        },
+        "evaldiff.freeDiffRowLimit": {
+          "type": "integer",
+          "default": 100,
+          "minimum": 10,
+          "maximum": 100,
+          "description": "Maximum cases compared in Free mode (capped at 100; unlocked in Pro)."
+        },
+        "evaldiff.proLicenseKey": {
+          "type": "string",
+          "default": "",
+          "description": "Optional EvalDiff Pro license key from Polar.sh (format: EVALDIFF-PRO-XXXX-XXXX) to unlock unlimited dataset diffing and HTML/CSV report export."
+        },
+        "evaldiff.polarCheckoutUrl": {
+          "type": "string",
+          "default": "https://evaldiff.miaodui.workers.dev/#pricing",
+          "description": "EvalDiff Pro checkout / pricing URL opened when clicking Unlock Pro."
+        }
+      }
+    }
+  },
+  "scripts": {
+    "test": "node test_diff_engine.mjs",
+    "check": "node --check src/diffEngine.js && node --check src/extension.js"
+  },
+  "dependencies": {}
+}

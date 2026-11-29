@@ -1,0 +1,8 @@
+THIRD-PARTY SOFTWARE NOTICES AND INFORMATION
+EvalDiff — AI Eval JSONL Diff & Regression Workbench
+
+This extension ships with ZERO third-party runtime npm dependencies.
+It relies exclusively on the Node.js standard library and the Visual Studio Code Extension API.
+
+Core License: MIT License (see LICENSE file).
+All processing runs 100% locally in strictly read-only mode with zero unannounced telemetry.

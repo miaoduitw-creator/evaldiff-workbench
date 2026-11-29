@@ -1,0 +1,7 @@
+.github/**
+.gitignore
+test_diff_engine.mjs
+*.vsix
+backups/**
+*.bak
+.env*

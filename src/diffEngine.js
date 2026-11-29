@@ -1,0 +1,864 @@
+'use strict';
+
+const fs = require('fs');
+const readline = require('readline');
+const path = require('path');
+
+const DEFAULTS = Object.freeze({
+  maxFileSizeMB: 200,
+  maxBufferedBytes: 64 * 1024 * 1024, // 64 MB circuit breaker
+  maxFieldChars: 8000,
+  maxMalformedDetails: 100,
+  scoreRegressionThreshold: 0.001,
+  pageSize: 50,
+  freeDiffRowLimit: 100
+});
+
+function round(value, decimals = 4) {
+  if (value === null || value === undefined || Number.isNaN(value)) {
+    return null;
+  }
+  const factor = 10 ** decimals;
+  const sign = value < 0 ? -1 : 1;
+  const result = (sign * Math.round((Math.abs(value) + Number.EPSILON) * factor)) / factor;
+  return result === 0 ? 0 : result;
+}
+
+function escapeHtml(value) {
+  if (value === null || value === undefined) {
+    return '';
+  }
+  return String(value)
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
+function truncateText(text, maxChars) {
+  if (text.length <= maxChars) {
+    return { text, truncated: false };
+  }
+  return {
+    text: `${text.slice(0, maxChars)}\n... [truncated ${text.length - maxChars} chars]`,
+    truncated: true
+  };
+}
+
+function stringifyField(val, maxChars) {
+  if (val === undefined || val === null) {
+    return { text: '', truncated: false };
+  }
+  let rawStr;
+  if (typeof val === 'string') {
+    rawStr = val;
+  } else if (Array.isArray(val)) {
+    // Support OpenAI messages array format cleanly
+    const looksLikeMessages = val.every(
+      (m) => m && typeof m === 'object' && ('role' in m || 'content' in m)
+    );
+    if (looksLikeMessages) {
+      rawStr = val
+        .map((m) => `[${m.role || 'msg'}]: ${typeof m.content === 'string' ? m.content : JSON.stringify(m.content)}`)
+        .join('\n');
+    } else {
+      rawStr = JSON.stringify(val);
+    }
+  } else if (typeof val === 'object') {
+    rawStr = JSON.stringify(val);
+  } else {
+    rawStr = String(val);
+  }
+  return truncateText(rawStr, maxChars);
+}
+
+function pickFirst(obj, keys) {
+  for (const key of keys) {
+    if (Object.prototype.hasOwnProperty.call(obj, key) && obj[key] !== undefined && obj[key] !== null) {
+      return obj[key];
+    }
+  }
+  return undefined;
+}
+
+function extractScore(obj) {
+  const numericKeys = ['score', 'grade', 'eval_score', 'rating', 'accuracy', 'f1'];
+  for (const key of numericKeys) {
+    if (Object.prototype.hasOwnProperty.call(obj, key) && obj[key] !== undefined && obj[key] !== null && obj[key] !== '') {
+      const n = Number(obj[key]);
+      if (Number.isFinite(n)) {
+        return n;
+      }
+    }
+  }
+  const boolKeys = ['pass', 'passed', 'is_pass', 'correct', 'success'];
+  for (const key of boolKeys) {
+    if (Object.prototype.hasOwnProperty.call(obj, key) && typeof obj[key] === 'boolean') {
+      return obj[key] ? 1 : 0;
+    }
+  }
+  return null;
+}
+
+function extractNumber(obj, keys) {
+  for (const key of keys) {
+    if (Object.prototype.hasOwnProperty.call(obj, key) && obj[key] !== undefined && obj[key] !== null && obj[key] !== '') {
+      const n = Number(obj[key]);
+      if (Number.isFinite(n)) {
+        return n;
+      }
+    }
+  }
+  return null;
+}
+
+function extractTokens(obj) {
+  const direct = extractNumber(obj, ['total_tokens', 'tokens', 'token_count', 'totalTokens']);
+  if (direct !== null) {
+    return direct;
+  }
+  if (obj.usage && typeof obj.usage === 'object') {
+    const usageTotal = extractNumber(obj.usage, ['total_tokens', 'totalTokens']);
+    if (usageTotal !== null) {
+      return usageTotal;
+    }
+    const p = extractNumber(obj.usage, ['prompt_tokens', 'input_tokens']);
+    const c = extractNumber(obj.usage, ['completion_tokens', 'output_tokens']);
+    if (p !== null || c !== null) {
+      return (p || 0) + (c || 0);
+    }
+  }
+  const topP = extractNumber(obj, ['prompt_tokens', 'input_tokens']);
+  const topC = extractNumber(obj, ['completion_tokens', 'output_tokens']);
+  if (topP !== null || topC !== null) {
+    return (topP || 0) + (topC || 0);
+  }
+  return null;
+}
+
+function normalizeRecord(raw, lineNumber, maxFieldChars = DEFAULTS.maxFieldChars) {
+  const rawId = pickFirst(raw, ['id', 'case_id', 'caseId', 'sample_id', 'example_id', 'index', 'idx']);
+  const id = rawId !== undefined && String(rawId).trim() !== '' ? String(rawId).trim() : `row-${lineNumber}`;
+
+  const promptVal = pickFirst(raw, ['prompt', 'input', 'question', 'query', 'user_prompt', 'messages']);
+  const outputVal = pickFirst(raw, ['output', 'response', 'completion', 'answer', 'prediction', 'actual']);
+  const expectedVal = pickFirst(raw, ['expected', 'reference', 'ground_truth', 'target', 'ideal']);
+
+  const promptRes = stringifyField(promptVal, maxFieldChars);
+  const outputRes = stringifyField(outputVal, maxFieldChars);
+  const expectedRes = stringifyField(expectedVal, maxFieldChars);
+
+  const score = extractScore(raw);
+  const latencyMs = extractNumber(raw, ['latency_ms', 'latencyMs', 'duration_ms', 'elapsed_ms', 'latency']);
+  const tokens = extractTokens(raw);
+  const model = pickFirst(raw, ['model', 'model_name', 'modelName']);
+
+  return {
+    id,
+    lineNumber,
+    prompt: promptRes.text,
+    output: outputRes.text,
+    expected: expectedRes.text,
+    score,
+    latencyMs,
+    tokens,
+    model: model !== undefined ? String(model) : null,
+    fieldTruncated: promptRes.truncated || outputRes.truncated || expectedRes.truncated
+  };
+}
+
+function estimateRecordBytes(rec) {
+  // Approximate UTF-16 in-memory footprint in V8
+  return (
+    (rec.id.length + rec.prompt.length + rec.output.length + rec.expected.length) * 2 +
+    192
+  );
+}
+
+/**
+ * Strictly read-only streaming JSONL parser with file size & memory circuit breakers.
+ */
+async function streamParseJsonl(filePath, options = {}) {
+  const maxFileSizeMB = options.maxFileSizeMB ?? DEFAULTS.maxFileSizeMB;
+  const maxBufferedBytes = options.maxBufferedBytes ?? DEFAULTS.maxBufferedBytes;
+  const maxFieldChars = options.maxFieldChars ?? DEFAULTS.maxFieldChars;
+  const maxRecords = options.maxRecords ?? Infinity;
+  const maxMalformedDetails = options.maxMalformedDetails ?? DEFAULTS.maxMalformedDetails;
+
+  const stat = await fs.promises.stat(filePath);
+  const maxFileSizeBytes = maxFileSizeMB * 1024 * 1024;
+  if (stat.size > maxFileSizeBytes) {
+    const err = new Error(
+      `File "${path.basename(filePath)}" is ${(stat.size / (1024 * 1024)).toFixed(1)} MB, exceeding the ${maxFileSizeMB} MB safety limit.`
+    );
+    err.code = 'FILE_TOO_LARGE';
+    throw err;
+  }
+
+  const records = [];
+  const malformedLines = [];
+  let malformedCount = 0;
+  let totalLines = 0;
+  let blankLines = 0;
+  let bufferedBytes = 0;
+  let truncated = false;
+  let truncationReason = null;
+
+  const stream = fs.createReadStream(filePath, { encoding: 'utf8', highWaterMark: 64 * 1024 });
+  const rl = readline.createInterface({ input: stream, crlfDelay: Infinity });
+
+  try {
+    for await (const line of rl) {
+      totalLines += 1;
+      const trimmed = line.trim();
+      if (!trimmed) {
+        blankLines += 1;
+        continue;
+      }
+
+      if (records.length >= maxRecords) {
+        truncated = true;
+        truncationReason = 'RECORD_LIMIT';
+        break;
+      }
+
+      let parsed;
+      try {
+        parsed = JSON.parse(trimmed);
+      } catch (parseErr) {
+        malformedCount += 1;
+        if (malformedLines.length < maxMalformedDetails) {
+          malformedLines.push({
+            lineNumber: totalLines,
+            rawPreview: trimmed.slice(0, 160),
+            error: parseErr.message
+          });
+        }
+        continue;
+      }
+
+      if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) {
+        malformedCount += 1;
+        if (malformedLines.length < maxMalformedDetails) {
+          malformedLines.push({
+            lineNumber: totalLines,
+            rawPreview: trimmed.slice(0, 160),
+            error: 'JSON line must be an object'
+          });
+        }
+        continue;
+      }
+
+      const normalized = normalizeRecord(parsed, totalLines, maxFieldChars);
+      const recBytes = estimateRecordBytes(normalized);
+
+      if (bufferedBytes + recBytes > maxBufferedBytes && records.length > 0) {
+        truncated = true;
+        truncationReason = 'MEMORY_LIMIT';
+        break;
+      }
+
+      bufferedBytes += recBytes;
+      records.push(normalized);
+    }
+  } finally {
+    rl.close();
+    stream.destroy();
+  }
+
+  return {
+    filePath,
+    fileName: path.basename(filePath),
+    fileSizeBytes: stat.size,
+    records,
+    validCount: records.length,
+    malformedCount,
+    malformedLines,
+    totalLines,
+    blankLines,
+    bufferedBytes,
+    truncated,
+    truncationReason
+  };
+}
+
+/**
+ * Lightweight word-level diff capped for fast Extension Host execution.
+ */
+function computeWordDiff(baselineText, candidateText, maxTokens = 220) {
+  const a = (baselineText || '').trim();
+  const b = (candidateText || '').trim();
+
+  if (a === b) {
+    return a ? [{ type: 'equal', value: a }] : [];
+  }
+  if (!a) {
+    return [{ type: 'added', value: b }];
+  }
+  if (!b) {
+    return [{ type: 'removed', value: a }];
+  }
+
+  const tokensA = a.split(/(\s+)/);
+  const tokensB = b.split(/(\s+)/);
+
+  // Fast fallback for very long texts to guarantee < 1ms per card
+  if (tokensA.length > maxTokens || tokensB.length > maxTokens) {
+    let prefix = 0;
+    const minLen = Math.min(tokensA.length, tokensB.length);
+    while (prefix < minLen && tokensA[prefix] === tokensB[prefix]) {
+      prefix += 1;
+    }
+    let suffix = 0;
+    while (
+      suffix < minLen - prefix &&
+      tokensA[tokensA.length - 1 - suffix] === tokensB[tokensB.length - 1 - suffix]
+    ) {
+      suffix += 1;
+    }
+    const parts = [];
+    if (prefix > 0) {
+      parts.push({ type: 'equal', value: tokensA.slice(0, prefix).join('') });
+    }
+    const midA = tokensA.slice(prefix, tokensA.length - suffix).join('');
+    const midB = tokensB.slice(prefix, tokensB.length - suffix).join('');
+    if (midA) {
+      parts.push({ type: 'removed', value: midA });
+    }
+    if (midB) {
+      parts.push({ type: 'added', value: midB });
+    }
+    if (suffix > 0) {
+      parts.push({ type: 'equal', value: tokensA.slice(tokensA.length - suffix).join('') });
+    }
+    return parts;
+  }
+
+  // Standard LCS DP over bounded token arrays
+  const n = tokensA.length;
+  const m = tokensB.length;
+  const dp = Array.from({ length: n + 1 }, () => new Uint16Array(m + 1));
+
+  for (let i = n - 1; i >= 0; i -= 1) {
+    for (let j = m - 1; j >= 0; j -= 1) {
+      if (tokensA[i] === tokensB[j]) {
+        dp[i][j] = dp[i + 1][j + 1] + 1;
+      } else {
+        dp[i][j] = dp[i + 1][j] >= dp[i][j + 1] ? dp[i + 1][j] : dp[i][j + 1];
+      }
+    }
+  }
+
+  const rawSegments = [];
+  let i = 0;
+  let j = 0;
+  while (i < n && j < m) {
+    if (tokensA[i] === tokensB[j]) {
+      rawSegments.push({ type: 'equal', value: tokensA[i] });
+      i += 1;
+      j += 1;
+    } else if (dp[i + 1][j] >= dp[i][j + 1]) {
+      rawSegments.push({ type: 'removed', value: tokensA[i] });
+      i += 1;
+    } else {
+      rawSegments.push({ type: 'added', value: tokensB[j] });
+      j += 1;
+    }
+  }
+  while (i < n) {
+    rawSegments.push({ type: 'removed', value: tokensA[i++] });
+  }
+  while (j < m) {
+    rawSegments.push({ type: 'added', value: tokensB[j++] });
+  }
+
+  // Merge adjacent segments of the same type
+  const merged = [];
+  for (const seg of rawSegments) {
+    const last = merged[merged.length - 1];
+    if (last && last.type === seg.type) {
+      last.value += seg.value;
+    } else {
+      merged.push({ ...seg });
+    }
+  }
+  return merged;
+}
+
+function classifyStatus(baseRec, candRec, threshold) {
+  if (!baseRec && candRec) {
+    return { status: 'added', scoreDelta: null };
+  }
+  if (baseRec && !candRec) {
+    return { status: 'removed', scoreDelta: null };
+  }
+  if (baseRec.score === null || candRec.score === null) {
+    return { status: 'unscored', scoreDelta: null };
+  }
+  const delta = candRec.score - baseRec.score;
+  if (delta < -threshold) {
+    return { status: 'regression', scoreDelta: round(delta, 4) };
+  }
+  if (delta > threshold) {
+    return { status: 'improvement', scoreDelta: round(delta, 4) };
+  }
+  return { status: 'unchanged', scoreDelta: round(delta, 4) };
+}
+
+/**
+ * Compares two read-only Eval JSONL files (Baseline vs Candidate) and produces
+ * per-case diff records + aggregate regression statistics.
+ */
+async function compareEvalFiles(baselinePath, candidatePath, options = {}) {
+  const threshold = options.scoreRegressionThreshold ?? DEFAULTS.scoreRegressionThreshold;
+  const maxCases = options.maxCases ?? Infinity; // Free tier sets e.g. 100; Pro sets Infinity
+
+  const parseOpts = {
+    maxFileSizeMB: options.maxFileSizeMB ?? DEFAULTS.maxFileSizeMB,
+    maxBufferedBytes: options.maxBufferedBytes ?? DEFAULTS.maxBufferedBytes,
+    maxFieldChars: options.maxFieldChars ?? DEFAULTS.maxFieldChars
+  };
+
+  const [baseline, candidate] = await Promise.all([
+    streamParseJsonl(baselinePath, parseOpts),
+    streamParseJsonl(candidatePath, parseOpts)
+  ]);
+
+  const baseMap = new Map();
+  const orderedIds = [];
+  const seenIds = new Set();
+
+  for (const rec of baseline.records) {
+    baseMap.set(rec.id, rec);
+    if (!seenIds.has(rec.id)) {
+      seenIds.add(rec.id);
+      orderedIds.push(rec.id);
+    }
+  }
+
+  const candMap = new Map();
+  for (const rec of candidate.records) {
+    candMap.set(rec.id, rec);
+    if (!seenIds.has(rec.id)) {
+      seenIds.add(rec.id);
+      orderedIds.push(rec.id);
+    }
+  }
+
+  const totalAvailableCases = orderedIds.length;
+  const freeTierCapped = Number.isFinite(maxCases) && totalAvailableCases > maxCases;
+  const activeIds = freeTierCapped ? orderedIds.slice(0, maxCases) : orderedIds;
+
+  const cases = [];
+  let matchedCases = 0;
+  let addedCases = 0;
+  let removedCases = 0;
+  let improvements = 0;
+  let regressions = 0;
+  let unchanged = 0;
+  let unscored = 0;
+
+  let baseScoreSum = 0;
+  let candScoreSum = 0;
+  let scoreDeltaSum = 0;
+  let scoredMatched = 0;
+
+  let baseLatSum = 0;
+  let candLatSum = 0;
+  let latDeltaSum = 0;
+  let latencyMatched = 0;
+
+  let baseTokenSum = 0;
+  let candTokenSum = 0;
+  let tokenDeltaSum = 0;
+  let tokenMatched = 0;
+
+  for (const id of activeIds) {
+    const baseRec = baseMap.get(id) || null;
+    const candRec = candMap.get(id) || null;
+    const { status, scoreDelta } = classifyStatus(baseRec, candRec, threshold);
+
+    let latencyDeltaMs = null;
+    let tokenDelta = null;
+
+    if (baseRec && candRec) {
+      matchedCases += 1;
+      if (status === 'improvement') improvements += 1;
+      else if (status === 'regression') regressions += 1;
+      else if (status === 'unchanged') unchanged += 1;
+      else unscored += 1;
+
+      if (baseRec.score !== null && candRec.score !== null) {
+        scoredMatched += 1;
+        baseScoreSum += baseRec.score;
+        candScoreSum += candRec.score;
+        scoreDeltaSum += candRec.score - baseRec.score;
+      }
+
+      if (baseRec.latencyMs !== null && candRec.latencyMs !== null) {
+        latencyMatched += 1;
+        baseLatSum += baseRec.latencyMs;
+        candLatSum += candRec.latencyMs;
+        const dLat = candRec.latencyMs - baseRec.latencyMs;
+        latDeltaSum += dLat;
+        latencyDeltaMs = round(dLat, 2);
+      }
+
+      if (baseRec.tokens !== null && candRec.tokens !== null) {
+        tokenMatched += 1;
+        baseTokenSum += baseRec.tokens;
+        candTokenSum += candRec.tokens;
+        const dTok = candRec.tokens - baseRec.tokens;
+        tokenDeltaSum += dTok;
+        tokenDelta = round(dTok, 2);
+      }
+    } else if (candRec) {
+      addedCases += 1;
+    } else if (baseRec) {
+      removedCases += 1;
+    }
+
+    const prompt = (candRec && candRec.prompt) || (baseRec && baseRec.prompt) || '';
+    const expected = (candRec && candRec.expected) || (baseRec && baseRec.expected) || '';
+    const baselineOutput = baseRec ? baseRec.output : '';
+    const candidateOutput = candRec ? candRec.output : '';
+
+    cases.push({
+      id,
+      status,
+      prompt,
+      expected,
+      baselineOutput,
+      candidateOutput,
+      baselineScore: baseRec ? baseRec.score : null,
+      candidateScore: candRec ? candRec.score : null,
+      scoreDelta,
+      baselineLatencyMs: baseRec ? baseRec.latencyMs : null,
+      candidateLatencyMs: candRec ? candRec.latencyMs : null,
+      latencyDeltaMs,
+      baselineTokens: baseRec ? baseRec.tokens : null,
+      candidateTokens: candRec ? candRec.tokens : null,
+      tokenDelta,
+      baselineLine: baseRec ? baseRec.lineNumber : null,
+      candidateLine: candRec ? candRec.lineNumber : null,
+      textDiff: computeWordDiff(baselineOutput, candidateOutput)
+    });
+  }
+
+  const summary = {
+    baselineFile: baseline.fileName,
+    candidateFile: candidate.fileName,
+    totalCases: cases.length,
+    totalAvailableCases,
+    hiddenCasesCount: Math.max(0, totalAvailableCases - cases.length),
+    freeTierCapped,
+    matchedCases,
+    scoredMatched,
+    addedCases,
+    removedCases,
+    improvements,
+    regressions,
+    unchanged,
+    unscored,
+    winRate: scoredMatched > 0 ? round(improvements / scoredMatched, 4) : 0,
+    regressionRate: scoredMatched > 0 ? round(regressions / scoredMatched, 4) : 0,
+    netWinRate: scoredMatched > 0 ? round((improvements - regressions) / scoredMatched, 4) : 0,
+    avgBaselineScore: scoredMatched > 0 ? round(baseScoreSum / scoredMatched, 4) : null,
+    avgCandidateScore: scoredMatched > 0 ? round(candScoreSum / scoredMatched, 4) : null,
+    avgScoreDelta: scoredMatched > 0 ? round(scoreDeltaSum / scoredMatched, 4) : null,
+    avgBaselineLatencyMs: latencyMatched > 0 ? round(baseLatSum / latencyMatched, 2) : null,
+    avgCandidateLatencyMs: latencyMatched > 0 ? round(candLatSum / latencyMatched, 2) : null,
+    avgLatencyDeltaMs: latencyMatched > 0 ? round(latDeltaSum / latencyMatched, 2) : null,
+    totalBaselineTokens: tokenMatched > 0 ? baseTokenSum : null,
+    totalCandidateTokens: tokenMatched > 0 ? candTokenSum : null,
+    avgTokenDelta: tokenMatched > 0 ? round(tokenDeltaSum / tokenMatched, 2) : null,
+    baselineMalformedCount: baseline.malformedCount,
+    candidateMalformedCount: candidate.malformedCount,
+    baselineTruncated: baseline.truncated,
+    baselineTruncationReason: baseline.truncationReason,
+    candidateTruncated: candidate.truncated,
+    candidateTruncationReason: candidate.truncationReason
+  };
+
+  return {
+    summary,
+    cases,
+    diagnostics: {
+      baselineMalformed: baseline.malformedLines,
+      candidateMalformed: candidate.malformedLines
+    }
+  };
+}
+
+const STATUS_PRIORITY = Object.freeze({
+  regression: 0,
+  removed: 1,
+  added: 2,
+  improvement: 3,
+  unchanged: 4,
+  unscored: 5
+});
+
+/**
+ * Filters, searches, sorts, and paginates diff cases strictly in the Extension Host.
+ * Only a single page slice is ever sent to the Webview (Anti-OOM).
+ */
+function queryDiffCases(diffResult, query = {}) {
+  const statusFilter = query.status || 'all';
+  const reviewFilter = query.reviewStatus || 'all';
+  const search = (query.search || '').trim().toLowerCase();
+  const sortBy = query.sortBy || 'regressionFirst';
+  const pageSize = Math.max(1, Math.min(200, Number(query.pageSize) || DEFAULTS.pageSize));
+  const reviews = query.reviews || {};
+
+  let filtered = diffResult.cases.filter((item) => {
+    if (statusFilter !== 'all' && item.status !== statusFilter) {
+      return false;
+    }
+    const rev = reviews[item.id] || 'unreviewed';
+    if (reviewFilter !== 'all' && rev !== reviewFilter) {
+      return false;
+    }
+    if (search) {
+      const haystack = `${item.id}\n${item.prompt}\n${item.baselineOutput}\n${item.candidateOutput}`.toLowerCase();
+      if (!haystack.includes(search)) {
+        return false;
+      }
+    }
+    return true;
+  });
+
+  filtered = filtered.slice();
+  filtered.sort((a, b) => {
+    if (sortBy === 'scoreDeltaAsc') {
+      const da = a.scoreDelta === null ? Infinity : a.scoreDelta;
+      const db = b.scoreDelta === null ? Infinity : b.scoreDelta;
+      return da - db;
+    }
+    if (sortBy === 'scoreDeltaDesc') {
+      const da = a.scoreDelta === null ? -Infinity : a.scoreDelta;
+      const db = b.scoreDelta === null ? -Infinity : b.scoreDelta;
+      return db - da;
+    }
+    if (sortBy === 'latencyDeltaDesc') {
+      const da = a.latencyDeltaMs === null ? -Infinity : a.latencyDeltaMs;
+      const db = b.latencyDeltaMs === null ? -Infinity : b.latencyDeltaMs;
+      return db - da;
+    }
+    if (sortBy === 'id') {
+      return a.id.localeCompare(b.id, undefined, { numeric: true });
+    }
+    // Default: regressionFirst (regressions sorted worst-first)
+    const pa = STATUS_PRIORITY[a.status] ?? 99;
+    const pb = STATUS_PRIORITY[b.status] ?? 99;
+    if (pa !== pb) {
+      return pa - pb;
+    }
+    if (a.status === 'regression' && b.status === 'regression') {
+      return (a.scoreDelta ?? 0) - (b.scoreDelta ?? 0);
+    }
+    return a.id.localeCompare(b.id, undefined, { numeric: true });
+  });
+
+  const totalFiltered = filtered.length;
+  const totalPages = Math.max(1, Math.ceil(totalFiltered / pageSize));
+  const page = Math.max(1, Math.min(totalPages, Number(query.page) || 1));
+  const start = (page - 1) * pageSize;
+  const items = filtered.slice(start, start + pageSize).map((item) => ({
+    ...item,
+    reviewStatus: reviews[item.id] || 'unreviewed'
+  }));
+
+  return {
+    page,
+    pageSize,
+    totalFiltered,
+    totalPages,
+    items
+  };
+}
+
+function renderDiffSegmentsHtml(segments) {
+  return segments
+    .map((seg) => {
+      const safe = escapeHtml(seg.value);
+      if (seg.type === 'added') {
+        return `<ins class="diff-add">${safe}</ins>`;
+      }
+      if (seg.type === 'removed') {
+        return `<del class="diff-del">${safe}</del>`;
+      }
+      return safe;
+    })
+    .join('');
+}
+
+/**
+ * Generates a standalone, XSS-safe HTML Regression Report (Pro feature).
+ */
+function generateHtmlReport(diffResult, reviews = {}, options = {}) {
+  const s = diffResult.summary;
+  const generatedAt = options.generatedAt || new Date().toISOString();
+  const title = options.title || `EvalDiff Regression Report — ${s.baselineFile} vs ${s.candidateFile}`;
+
+  const rowsHtml = diffResult.cases
+    .map((c) => {
+      const rev = reviews[c.id] || 'unreviewed';
+      const deltaLabel = c.scoreDelta !== null ? `${c.scoreDelta > 0 ? '+' : ''}${c.scoreDelta}` : 'N/A';
+      const latLabel = c.latencyDeltaMs !== null ? `${c.latencyDeltaMs > 0 ? '+' : ''}${c.latencyDeltaMs} ms` : 'N/A';
+      return `
+      <tr class="row-${escapeHtml(c.status)}">
+        <td><code>${escapeHtml(c.id)}</code></td>
+        <td><span class="badge badge-${escapeHtml(c.status)}">${escapeHtml(c.status.toUpperCase())}</span></td>
+        <td>${c.baselineScore !== null ? c.baselineScore : '—'} → ${c.candidateScore !== null ? c.candidateScore : '—'} <strong>(${escapeHtml(deltaLabel)})</strong></td>
+        <td>${escapeHtml(latLabel)}</td>
+        <td><span class="rev rev-${escapeHtml(rev)}">${escapeHtml(rev.toUpperCase())}</span></td>
+        <td class="pre-cell">${escapeHtml(c.prompt)}</td>
+        <td class="pre-cell">${renderDiffSegmentsHtml(c.textDiff)}</td>
+      </tr>`;
+    })
+    .join('\n');
+
+  return `<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>${escapeHtml(title)}</title>
+  <style>
+    body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; margin: 24px; background: #0f172a; color: #e2e8f0; }
+    h1 { font-size: 22px; margin-bottom: 4px; }
+    .meta { color: #94a3b8; font-size: 13px; margin-bottom: 20px; }
+    .kpi-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 12px; margin-bottom: 20px; }
+    .kpi { background: #1e293b; border: 1px solid #334155; border-radius: 8px; padding: 12px 14px; }
+    .kpi-label { font-size: 12px; color: #94a3b8; }
+    .kpi-val { font-size: 22px; font-weight: 700; margin-top: 4px; }
+    .neg { color: #f87171; }
+    .pos { color: #4ade80; }
+    table { width: 100%; border-collapse: collapse; font-size: 13px; background: #1e293b; border-radius: 8px; overflow: hidden; }
+    th, td { border-bottom: 1px solid #334155; padding: 10px; text-align: left; vertical-align: top; }
+    th { background: #0b1220; color: #cbd5e1; position: sticky; top: 0; }
+    .pre-cell { white-space: pre-wrap; max-width: 360px; word-break: break-word; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px; }
+    .badge { padding: 2px 8px; border-radius: 999px; font-size: 11px; font-weight: 700; }
+    .badge-regression { background: rgba(248,113,113,0.2); color: #fca5a5; }
+    .badge-improvement { background: rgba(74,222,128,0.2); color: #86efac; }
+    .badge-unchanged { background: rgba(148,163,184,0.2); color: #cbd5e1; }
+    .badge-added { background: rgba(56,189,248,0.2); color: #7dd3fc; }
+    .badge-removed { background: rgba(251,191,36,0.2); color: #fde68a; }
+    .badge-unscored { background: rgba(148,163,184,0.15); color: #94a3b8; }
+    .diff-add { background: rgba(34,197,94,0.28); text-decoration: none; padding: 0 2px; border-radius: 2px; }
+    .diff-del { background: rgba(239,68,68,0.28); text-decoration: line-through; padding: 0 2px; border-radius: 2px; }
+    .rev { font-size: 11px; font-weight: 600; }
+    .rev-pass { color: #4ade80; }
+    .rev-fail { color: #f87171; }
+    .rev-unreviewed { color: #94a3b8; }
+  </style>
+</head>
+<body>
+  <h1>${escapeHtml(title)}</h1>
+  <div class="meta">Generated locally by EvalDiff Workbench · ${escapeHtml(generatedAt)} · 100% Read-Only Local Analysis</div>
+  <div class="kpi-grid">
+    <div class="kpi"><div class="kpi-label">Total Cases</div><div class="kpi-val">${s.totalCases}</div></div>
+    <div class="kpi"><div class="kpi-label">Regressions</div><div class="kpi-val neg">${s.regressions} (${round(s.regressionRate * 100, 1)}%)</div></div>
+    <div class="kpi"><div class="kpi-label">Improvements</div><div class="kpi-val pos">${s.improvements} (${round(s.winRate * 100, 1)}%)</div></div>
+    <div class="kpi"><div class="kpi-label">Avg Score Δ</div><div class="kpi-val ${(s.avgScoreDelta ?? 0) < 0 ? 'neg' : 'pos'}">${s.avgScoreDelta !== null ? (s.avgScoreDelta > 0 ? '+' : '') + s.avgScoreDelta : 'N/A'}</div></div>
+    <div class="kpi"><div class="kpi-label">Avg Latency Δ</div><div class="kpi-val">${s.avgLatencyDeltaMs !== null ? (s.avgLatencyDeltaMs > 0 ? '+' : '') + s.avgLatencyDeltaMs + ' ms' : 'N/A'}</div></div>
+    <div class="kpi"><div class="kpi-label">Malformed Lines</div><div class="kpi-val">${s.baselineMalformedCount} / ${s.candidateMalformedCount}</div></div>
+  </div>
+  <table>
+    <thead>
+      <tr>
+        <th>Case ID</th>
+        <th>Status</th>
+        <th>Score (Δ)</th>
+        <th>Latency Δ</th>
+        <th>Human Review</th>
+        <th>Prompt</th>
+        <th>Output Diff</th>
+      </tr>
+    </thead>
+    <tbody>
+      ${rowsHtml}
+    </tbody>
+  </table>
+</body>
+</html>`;
+}
+
+function escapeCsvCell(value) {
+  if (value === null || value === undefined) {
+    return '';
+  }
+  const str = String(value);
+  if (/[",\r\n]/.test(str)) {
+    return `"${str.replace(/"/g, '""')}"`;
+  }
+  return str;
+}
+
+/**
+ * Generates an RFC-4180 compliant CSV Regression Report (Pro feature).
+ */
+function generateCsvReport(diffResult, reviews = {}) {
+  const headers = [
+    'id',
+    'status',
+    'baseline_score',
+    'candidate_score',
+    'score_delta',
+    'baseline_latency_ms',
+    'candidate_latency_ms',
+    'latency_delta_ms',
+    'baseline_tokens',
+    'candidate_tokens',
+    'token_delta',
+    'human_review',
+    'prompt',
+    'baseline_output',
+    'candidate_output'
+  ];
+  const lines = [headers.join(',')];
+  for (const c of diffResult.cases) {
+    const row = [
+      c.id,
+      c.status,
+      c.baselineScore,
+      c.candidateScore,
+      c.scoreDelta,
+      c.baselineLatencyMs,
+      c.candidateLatencyMs,
+      c.latencyDeltaMs,
+      c.baselineTokens,
+      c.candidateTokens,
+      c.tokenDelta,
+      reviews[c.id] || 'unreviewed',
+      c.prompt,
+      c.baselineOutput,
+      c.candidateOutput
+    ];
+    lines.push(row.map(escapeCsvCell).join(','));
+  }
+  return lines.join('\n');
+}
+
+function isValidProLicense(licenseKey) {
+  if (!licenseKey || typeof licenseKey !== 'string') {
+    return false;
+  }
+  return /^EVALDIFF-PRO-[A-Z0-9]{4}-[A-Z0-9]{4}$/i.test(licenseKey.trim());
+}
+
+module.exports = {
+  DEFAULTS,
+  round,
+  escapeHtml,
+  normalizeRecord,
+  streamParseJsonl,
+  computeWordDiff,
+  compareEvalFiles,
+  queryDiffCases,
+  generateHtmlReport,
+  generateCsvReport,
+  isValidProLicense
+};
