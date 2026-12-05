@@ -1,12 +1,12 @@
 {
   "name": "evaldiff-workbench",
-  "displayName": "EvalDiff: AI Eval JSONL Diff & Regression Workbench",
-  "description": "100% local, strictly read-only streaming JSONL diff & regression workbench for LLM evaluations in VS Code, Cursor, Windsurf, and Antigravity. Spot score regressions, latency/token deltas, and review Pass/Fail without OOM crashes.",
-  "version": "0.2.0",
+  "displayName": "EvalDiff — JSONL, Promptfoo & LLM Eval Diff",
+  "description": "100% local, strictly read-only streaming JSONL diff & regression workbench for LLM evals. Works natively in Cursor, Windsurf, Kiro, Trae, Antigravity, VSCodium & VS Code. Spot score regressions, latency/token deltas, and run CI gates without OOM crashes.",
+  "version": "0.3.0",
   "publisher": "miaodui",
   "icon": "icon.png",
   "license": "MIT",
-  "homepage": "https://evaldiff.miaodui.workers.dev",
+  "homepage": "https://evaldiff.miaodui.workers.dev/",
   "repository": {
     "type": "git",
     "url": "https://github.com/miaoduitw-creator/evaldiff-workbench"
@@ -24,24 +24,31 @@
     "Data Science"
   ],
   "keywords": [
-    "ai eval",
-    "llm eval",
     "jsonl",
-    "jsonl diff",
-    "regression testing",
+    "ndjson",
+    "eval",
+    "ai-eval",
+    "llm",
     "promptfoo",
-    "openai evals",
-    "langsmith",
+    "deepeval",
+    "inspect-ai",
+    "openai-evals",
+    "diff",
+    "offline",
+    "regression",
     "cursor",
-    "vibe coding",
-    "side-by-side diff",
-    "read-only"
+    "windsurf"
   ],
   "main": "./src/extension.js",
+  "bin": {
+    "evaldiff-gate": "./bin/evaldiff-gate.js"
+  },
   "activationEvents": [
     "onCommand:evaldiff.compareJsonl",
     "onCommand:evaldiff.inspectSingleJsonl",
+    "onCommand:evaldiff.openSampleDemo",
     "onCommand:evaldiff.exportHtmlReport",
+    "onCommand:evaldiff.runCiGate",
     "onCommand:evaldiff.activateLicense",
     "onCommand:evaldiff.manageLicense"
   ],
@@ -52,12 +59,20 @@
         "title": "EvalDiff: Compare Two Eval JSONL Files (Baseline vs Candidate)"
       },
       {
+        "command": "evaldiff.openSampleDemo",
+        "title": "EvalDiff: Open Built-in Sample Diff Demo"
+      },
+      {
         "command": "evaldiff.inspectSingleJsonl",
         "title": "EvalDiff: Inspect Single Eval JSONL File (Read-Only)"
       },
       {
         "command": "evaldiff.exportHtmlReport",
-        "title": "EvalDiff: Export Regression Report (HTML) [Pro]"
+        "title": "EvalDiff: Export Offline HTML Audit Report [Pro]"
+      },
+      {
+        "command": "evaldiff.runCiGate",
+        "title": "EvalDiff: Run CI Regression Gate & Copy GitHub Action"
       },
       {
         "command": "evaldiff.activateLicense",
@@ -114,27 +129,39 @@
         },
         "evaldiff.freeDiffRowLimit": {
           "type": "integer",
-          "default": 100,
+          "default": 50,
           "minimum": 10,
-          "maximum": 100,
-          "description": "Maximum cases compared in Free mode (capped at 100; unlocked when Pro license is activated)."
+          "maximum": 50,
+          "description": "Maximum cases displayed in Free diff mode (50 rows; unlimited when Pro license is activated)."
+        },
+        "evaldiff.ciGateMaxRegressions": {
+          "type": "integer",
+          "default": 0,
+          "minimum": 0,
+          "description": "Maximum allowed regressions (Pass -> Fail / score drop) before CI Regression Gate fails."
+        },
+        "evaldiff.ciGateMaxScoreDrop": {
+          "type": "number",
+          "default": 0.02,
+          "minimum": 0,
+          "description": "Maximum allowed negative average score delta (e.g. 0.02 means avgScoreDelta < -0.02 fails CI gate)."
         },
         "evaldiff.polarCheckoutUrl": {
           "type": "string",
-          "default": "https://buy.polar.sh/polar_cl_nMSyyPwti0sOEmPtdC78FyS0rcU7BnEvuJz0f3VQXpq",
-          "description": "Polar.sh Solo Pro ($29/yr) checkout URL."
+          "default": "https://buy.polar.sh/polar_cl_KDDZ0gOu4Xi6FjVuTavYJZ7HgQAhRg9jvgQ0q0JuDOA",
+          "description": "Polar.sh Solo Pro ($29 One-Time, No Subscription) checkout URL."
         },
         "evaldiff.polarTeamCheckoutUrl": {
           "type": "string",
-          "default": "https://buy.polar.sh/polar_cl_mOSAPBcVhNeTAbunDHuWjUvrujdvKykymqEDk2nmSat",
-          "description": "Polar.sh Team 5-Seat ($99/yr) checkout URL."
+          "default": "https://buy.polar.sh/polar_cl_uUPsvBiUjHmivEgpWxkLxgcH95bSl0WfzXBtY2sIFCx",
+          "description": "Polar.sh Team 5-Seat ($99 One-Time, 15 Devices) checkout URL."
         }
       }
     }
   },
   "scripts": {
     "test": "node test_diff_engine.mjs && node test_license_manager.mjs",
-    "check": "node --check src/diffEngine.js && node --check src/licenseManager.js && node --check src/extension.js"
+    "check": "node --check src/diffEngine.js && node --check src/licenseManager.js && node --check src/extension.js && node --check bin/evaldiff-gate.js"
   },
   "dependencies": {}
 }

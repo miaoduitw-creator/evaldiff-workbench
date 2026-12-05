@@ -2,10 +2,11 @@
 
 const os = require('os');
 
-// Public Polar.sh identifiers (no private API tokens; safe for open-source MIT repo)
+// === POLAR_PUBLIC_CONFIG (LIVE One-Time Checkout URLs, zero private tokens) ===
 const POLAR_ORG_ID = 'cee83864-4522-4f7a-922d-0e06fde34200';
-const POLAR_SOLO_CHECKOUT = 'https://buy.polar.sh/polar_cl_nMSyyPwti0sOEmPtdC78FyS0rcU7BnEvuJz0f3VQXpq';
-const POLAR_TEAM_CHECKOUT = 'https://buy.polar.sh/polar_cl_mOSAPBcVhNeTAbunDHuWjUvrujdvKykymqEDk2nmSat';
+const POLAR_SOLO_CHECKOUT = 'https://buy.polar.sh/polar_cl_KDDZ0gOu4Xi6FjVuTavYJZ7HgQAhRg9jvgQ0q0JuDOA';
+const POLAR_TEAM_CHECKOUT = 'https://buy.polar.sh/polar_cl_uUPsvBiUjHmivEgpWxkLxgcH95bSl0WfzXBtY2sIFCx';
+// ==============================================================================
 
 const POLAR_ACTIVATE_URL = 'https://api.polar.sh/v1/customer-portal/license-keys/activate';
 const POLAR_VALIDATE_URL = 'https://api.polar.sh/v1/customer-portal/license-keys/validate';
@@ -58,7 +59,7 @@ function isLicenseCacheActive(cached, nowMs = Date.now()) {
 }
 
 /**
- * 100% offline cached license check (ZERO network requests).
+ * 100% offline cached license check (ZERO background network requests).
  */
 function getCachedLicenseStatus(storage, nowMs = Date.now()) {
   const cached = storage && typeof storage.get === 'function'
@@ -120,6 +121,7 @@ function parsePolarErrorDetail(bodyJson, statusCode) {
 
 /**
  * Explicitly user-triggered activation against Polar Customer Portal API (no private token).
+ * Validates once online, then caches locally in VS Code globalState for offline usage.
  */
 async function activateLicenseKey(rawKey, options = {}) {
   const key = String(rawKey || '').trim();

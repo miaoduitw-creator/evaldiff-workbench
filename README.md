@@ -1,72 +1,89 @@
-# EvalDiff — AI Eval JSONL Diff & Regression Workbench
+# EvalDiff — JSONL, Promptfoo & LLM Eval Diff
 
 [![Open VSX Version](https://img.shields.io/open-vsx/v/miaodui/evaldiff-workbench?label=Open%20VSX&color=0ea5e9)](https://open-vsx.org/extension/miaodui/evaldiff-workbench)
 [![Open VSX Downloads](https://img.shields.io/open-vsx/dt/miaodui/evaldiff-workbench?label=Installs&color=22c55e)](https://open-vsx.org/extension/miaodui/evaldiff-workbench)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](./LICENSE)
 [![Zero Runtime Dependencies](https://img.shields.io/badge/Runtime%20Deps-0-brightgreen.svg)](./package.json)
 
-> **Spot LLM eval regressions in seconds — right inside Cursor, Windsurf, Antigravity, VSCodium, and VS Code. 100% Local. Strictly Read-Only. Anti-OOM Streaming.**
+> **Spot LLM eval regressions in seconds — 100% locally inside Cursor, Windsurf, Kiro, Trae, Antigravity, VSCodium, and VS Code. Strictly Read-Only. Anti-OOM Streaming. Zero Prompt Uploads.**
 
-🌐 **Official Website & Live Interactive Preview:** [https://evaldiff.miaodui.workers.dev/](https://evaldiff.miaodui.workers.dev/)
+![EvalDiff IDE Regression Workbench](media/evaldiff-ide-diff.png)
+
+**Official Website & Live Browser Preview:** [https://evaldiff.miaodui.workers.dev/](https://evaldiff.miaodui.workers.dev/)
 
 ---
 
-## Install Now (One Click on Open VSX)
+## Migrating Off OpenAI Hosted Evals (Sunset Nov 30, 2026)?
 
-- **Open VSX Registry (Cursor / Windsurf / Antigravity / VSCodium):**
-  [https://open-vsx.org/extension/miaodui/evaldiff-workbench](https://open-vsx.org/extension/miaodui/evaldiff-workbench)
-- **CLI Quick Install:**
+With **OpenAI Hosted Evals sunset on November 30, 2026**, teams running Promptfoo, Inspect AI, DeepEval, `lm-evaluation-harness`, or custom Python harnesses need a fast, zero-cloud way to compare baseline vs. candidate `.jsonl` runs without uploading sensitive prompts to another SaaS dashboard.
+
+**EvalDiff (`v0.3.0`)** runs **100% locally** inside your editor, streams 50MB–200MB `.jsonl` files safely without OOM crashes, and exports standalone offline HTML audit reports + zero-dependency CI Regression Gates.
+
+![EvalDiff Offline HTML Regression Audit Report](media/evaldiff-html-report.png)
+
+---
+
+## Works Natively Across Modern AI IDEs
+
+- **Cursor / Windsurf / Kiro / Trae / Antigravity / VSCodium** (Verified Publisher `miaodui` on Open VSX):
+  [Install One-Click on Open VSX](https://open-vsx.org/extension/miaodui/evaldiff-workbench)
+- **Official VS Code** (Direct `.vsix` install):
+  [Download latest `.vsix` from GitHub Releases](https://github.com/miaoduitw-creator/evaldiff-workbench/releases)
+- **CLI Quick Install**:
   ```bash
   cursor --install-extension miaodui.evaldiff-workbench
-  # or
+  # or Windsurf / VSCodium:
   codium --install-extension miaodui.evaldiff-workbench
   ```
 
 ---
 
-## Try It in 5 Seconds (Included Demo Dataset)
+## Try It in 3 Seconds (Built-in 65-Row Demo — Zero Setup)
 
-```bash
-git clone https://github.com/miaoduitw-creator/evaldiff-workbench.git
-cd evaldiff-workbench
-npm test
-```
+No `.jsonl` files handy right now?
+1. Press `Ctrl+Shift+P` (`Cmd+Shift+P` on macOS).
+2. Run **`EvalDiff: Open Built-in Sample Diff Demo`**.
+3. Immediately inspect regressions (`-0.80` broken JSON fence, `-0.50` SQL drift, latency spikes), test Pass/Fail review, copy a free Markdown PR Badge, and preview the Pro Offline HTML Audit Report.
 
-1. In Explorer, select **`examples/baseline.jsonl`** and **`examples/candidate.jsonl`**.
-2. Right-click → **`EvalDiff: Compare Two Eval JSONL Files (Baseline vs Candidate)`**.
-3. Click **Regressions** to immediately inspect the `-0.80` broken JSON fence (`case-003`), `-0.50` SQL drift (`case-002`), and `-0.20` factual hallucination (`case-008`) — plus one-click **Copy PR Badge** (free!).
+Or right-click any two `.jsonl` files in Explorer → **`EvalDiff: Compare Two Eval JSONL Files (Baseline vs Candidate)`**.
 
 ---
 
-## Free vs. Pro (Instant Polar.sh Activation)
+## Free (MIT) vs. Pro (One-Time License — No Subscription)
 
-| Feature | Free (MIT Core) | Pro (`$29/yr` Solo · `$99/yr` Team 5 Seats) |
+| Feature | Free (MIT Core) | Pro (`$29` One-Time Solo · `$99` Team 5-Seat) |
 |---|:---:|:---:|
 | Single-file `.jsonl` Read-Only Inspector | Unlimited | Unlimited |
-| Side-by-Side Diff (Baseline vs. Candidate) | Up to 100 cases + KPI Summary | **Unlimited Dataset** (Streaming Anti-OOM) |
+| Side-by-Side Diff (Baseline vs. Candidate) | Up to 50 rows + Hidden Regressions Count | **Unlimited Dataset** (200MB Anti-OOM Streaming) |
 | Regression Filter, Search, Pass/Fail & Copy PR Badge | Included | Included |
 | Malformed JSON Line Diagnostics | Included | Included |
-| **Export Standalone Offline HTML / CSV Audit Report** | — | **Included** |
-| **CI Regression Gate Support** | — | **Included** |
+| **Offline HTML & CSV Regression Audit Report** | Live Blurred Preview | **Full Standalone Export** |
+| **Zero-Dependency CI Regression Gate CLI + GitHub Action** | Included | **Full Dataset + HTML Gate Output** |
 
-- **Upgrade Solo Pro (`US$ 29/yr`)**: [Buy on Polar.sh](https://buy.polar.sh/polar_cl_nMSyyPwti0sOEmPtdC78FyS0rcU7BnEvuJz0f3VQXpq)
-- **Upgrade Team 5-Seat (`US$ 99/yr`)**: [Buy on Polar.sh](https://buy.polar.sh/polar_cl_mOSAPBcVhNeTAbunDHuWjUvrujdvKykymqEDk2nmSat)
-- 14-day no-questions-asked refund handled securely via Polar.sh (Merchant of Record).
+- **Unlock Solo Pro — `US$ 29` One-Time** (No Subscription · 1 Year Updates + Perpetual Fallback · 3 Devices):
+  [Buy on Polar.sh](https://buy.polar.sh/polar_cl_KDDZ0gOu4Xi6FjVuTavYJZ7HgQAhRg9jvgQ0q0JuDOA)
+- **Unlock Team 5-Seat Pack — `US$ 99` One-Time** (15 Devices · Commercial VAT Invoice via Polar.sh MoR):
+  [Buy on Polar.sh](https://buy.polar.sh/polar_cl_uUPsvBiUjHmivEgpWxkLxgcH95bSl0WfzXBtY2sIFCx)
+- **30-Day No-Questions-Asked Refund** · Instant license key emailed in ~10 seconds via Polar.sh.
 
-### How to Activate Your Pro License Key
-1. After purchasing on Polar.sh, copy your license key (`EVD-SOLO-...` or `EVD-TEAM-...`).
-2. Open the Command Palette (`Ctrl+Shift+P` / `Cmd+Shift+P`) and run **`EvalDiff: Activate Pro License Key`** (or click **Activate License Key** inside the EvalDiff panel).
-3. EvalDiff contacts `api.polar.sh` **once** to activate your device and caches your license locally in VS Code `globalState` — normal day-to-day usage remains **100% offline with zero background telemetry**.
-4. Run **`EvalDiff: License Status / Deactivate`** anytime to view status, manually re-validate, or clear your local device activation.
+### Honest Privacy & Offline License Transparency
+- **100% local JSONL processing (zero prompt uploads)**: Parsing, diffing, Pass/Fail tagging, and report export make **zero network requests**. Source `.jsonl` files are opened strictly read-only (`fs.createReadStream`).
+- **One-time online activation, then offline**: When you explicitly run **`EvalDiff: Activate Pro License Key`**, EvalDiff validates your Polar key once against `api.polar.sh` and caches it locally in VS Code `globalState`. Normal daily usage stays 100% offline with zero background telemetry.
 
 ---
 
-## Privacy & Architecture Guarantees
+## Zero-Dependency CI Regression Gate
 
-- **100% Local & Zero Background Telemetry**: Prompts, outputs, and scores never leave your machine. Zero network calls happen during file parsing, diffing, or report export.
-- **Strictly Read-Only**: Opens `.jsonl` files with `fs.createReadStream` only. Never modifies source eval logs or touches SQLite databases.
-- **Anti-OOM Streaming Engine**: Parses 50MB–200MB logs line-by-line in the Extension Host with configurable file size (`200MB`) and buffered memory (`64MB`) circuit breakers, streaming only 50 rows per page into the Webview.
-- **Zero External Runtime Dependencies**: Pure Node.js standard library + VS Code API (`dependencies: {}`).
+Enforce regression thresholds directly in GitHub Actions or GitLab CI with zero `npm install`:
+
+```bash
+node bin/evaldiff-gate.js baseline.jsonl candidate.jsonl \
+  --max-regressions 0 \
+  --max-score-drop 0.02 \
+  --html-out evaldiff-audit.html
+```
+
+Or run **`EvalDiff: Run CI Regression Gate & Copy GitHub Action`** inside your editor to copy a ready-to-commit workflow YAML.
 
 ---
 
@@ -75,7 +92,10 @@ npm test
 - [OpenAI Evals JSONL Viewer & Local Regression Diff](https://evaldiff.miaodui.workers.dev/openai-evals-jsonl-viewer)
 - [Promptfoo JSONL Regression Diff — Local IDE Workbench](https://evaldiff.miaodui.workers.dev/promptfoo-regression-diff)
 - [100% Offline Local Alternative to LangSmith](https://evaldiff.miaodui.workers.dev/langsmith-offline-alternative)
+- [Inspect AI Eval JSONL Viewer & Local Regression Diff](https://evaldiff.miaodui.workers.dev/inspect-ai-log-viewer)
+- [lm-evaluation-harness JSONL Diff (Q4 vs Q8 Quantizations)](https://evaldiff.miaodui.workers.dev/lm-eval-harness-diff)
+- [How to Diff LLM Eval JSONL Files Inside Cursor IDE](https://evaldiff.miaodui.workers.dev/cursor-ai-eval-workflow)
 
 ## License & Legal
 - MIT License ([LICENSE](./LICENSE)) · [THIRD_PARTY_NOTICES.txt](./THIRD_PARTY_NOTICES.txt)
-- Privacy Policy, 14-Day Refund Policy & EULA: [https://evaldiff.miaodui.workers.dev/#privacy](https://evaldiff.miaodui.workers.dev/#privacy)
+- Privacy Policy, 30-Day Refund Policy & EULA: [https://evaldiff.miaodui.workers.dev/#privacy](https://evaldiff.miaodui.workers.dev/#privacy)

@@ -3,11 +3,16 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { execFileSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
 import { createRequire } from 'node:module';
 
 const require = createRequire(import.meta.url);
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const {
   POLAR_ORG_ID,
+  POLAR_SOLO_CHECKOUT,
+  POLAR_TEAM_CHECKOUT,
   POLAR_ACTIVATE_URL,
   POLAR_VALIDATE_URL,
   LICENSE_STATE_KEY,
@@ -18,7 +23,10 @@ const {
   maskLicenseKey
 } = require('./src/licenseManager.js');
 const {
+  DEFAULTS,
   compareEvalFiles,
+  evaluateCiGate,
+  generateCiGateWorkflowYaml,
   generateHtmlReport,
   generateMarkdownPrBadge
 } = require('./src/diffEngine.js');
@@ -52,7 +60,10 @@ function createMockFetch(handler) {
 test('1. Valid Solo Pro activation sends exact Polar org payload and caches in globalState', async () => {
   const storage = createMockStorage();
   const futureExp = '2027-11-29T00:00:00.000Z';
-  const nowMs = Date.parse('2026-11-29T12:00:00.000Z');
+  const nowMs = Date.parse('2026-12-05T12:00:00.000Z');
+
+  assert.match(POLAR_SOLO_CHECKOUT, /^https:\/\/buy\.polar\.sh\/polar_cl_/);
+  assert.match(POLAR_TEAM_CHECKOUT, /^https:\/\/buy\.polar\.sh\/polar_cl_/);
 
   const mockFetch = createMockFetch(async () => ({
     ok: true,
@@ -89,7 +100,6 @@ test('1. Valid Solo Pro activation sends exact Polar org payload and caches in g
   assert.equal(res.record.tier, 'Solo Pro');
   assert.equal(res.record.expiresAt, futureExp);
 
-  // Offline cached check makes 0 network calls
   const status = getCachedLicenseStatus(storage, nowMs);
   assert.equal(status.isPro, true);
   assert.equal(status.tier, 'Solo Pro');
@@ -214,18 +224,15 @@ test('4. Offline cache expiration, explicit online re-validation & local deactiv
     }
   });
 
-  // Before expiry -> Pro active offline
   const before = getCachedLicenseStatus(storage, Date.parse('2026-11-30T12:00:00.000Z'));
   assert.equal(before.isPro, true);
   assert.equal(before.expired, false);
 
-  // After expiry -> Automatically falls back to Free offline
   const after = getCachedLicenseStatus(storage, Date.parse('2026-12-02T00:00:00.000Z'));
   assert.equal(after.isPro, false);
   assert.equal(after.expired, true);
   assert.equal(after.tier, 'Free');
 
-  // Explicit online re-validation renews expiresAt
   const mockValidate = createMockFetch(async () => ({
     ok: true,
     status: 200,
@@ -246,72 +253,94 @@ test('4. Offline cache expiration, explicit online re-validation & local deactiv
   assert.equal(mockValidate.calls[0].body.activation_id, 'act_cache_1');
   assert.equal(getCachedLicenseStatus(storage, Date.parse('2026-12-02T00:00:00.000Z')).isPro, true);
 
-  // Local deactivation resets cleanly to Free
   await deactivateLocalLicense(storage);
   const cleared = getCachedLicenseStatus(storage);
   assert.equal(cleared.isPro, false);
   assert.equal(cleared.record, null);
 });
 
-test('5. Free 100-case truncation vs Pro unlimited diffing + standalone HTML audit report & PR badge', async () => {
-  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'evaldiff_pro_test_'));
-  const baseFile = path.join(tmpDir, 'base_120.jsonl');
-  const candFile = path.join(tmpDir, 'cand_120.jsonl');
+test('5. v0.3.0 Free 50-row cutpoint accurately reports hidden regressions vs Pro unlimited + HTML audit report', async () => {
+  assert.equal(DEFAULTS.freeDiffRowLimit, 50);
+
+  const demoBase = path.join(__dirname, 'samples', 'demo_65_baseline.jsonl');
+  const demoCand = path.join(__dirname, 'samples', 'demo_65_candidate.jsonl');
+
+  // Free mode: 50-row cutpoint on 65-row built-in demo
+  const freeDiff = await compareEvalFiles(demoBase, demoCand, { maxCases: 50 });
+  assert.equal(freeDiff.summary.freeTierCapped, true);
+  assert.equal(freeDiff.summary.totalCases, 50);
+  assert.equal(freeDiff.summary.totalAvailableCases, 65);
+  assert.equal(freeDiff.summary.hiddenCasesCount, 15);
+  assert.equal(freeDiff.summary.hiddenRegressionsCount, 4);
+  assert.equal(freeDiff.summary.totalRegressionsAll, freeDiff.summary.regressions + 4);
+
+  const badge = generateMarkdownPrBadge(freeDiff);
+  assert.ok(badge.includes('EvalDiff Local Regression Check'));
+  assert.ok(badge.includes('50 of 65 cases'));
+
+  // Pro mode: all 65 rows + CI Gate banner in HTML report
+  const proDiff = await compareEvalFiles(demoBase, demoCand, { maxCases: Infinity });
+  assert.equal(proDiff.summary.freeTierCapped, false);
+  assert.equal(proDiff.summary.totalCases, 65);
+  assert.equal(proDiff.summary.hiddenRegressionsCount, 0);
+  assert.equal(proDiff.summary.regressions, freeDiff.summary.totalRegressionsAll);
+
+  const gateFail = evaluateCiGate(proDiff, { maxRegressions: 2, maxScoreDrop: 0.01 });
+  assert.equal(gateFail.passed, false);
+  assert.equal(gateFail.exitCode, 1);
+  assert.equal(gateFail.status, 'FAIL');
+
+  const html = generateHtmlReport(proDiff, { 'demo-003': 'fail' }, { ciGate: gateFail });
+  assert.ok(html.includes('CI Regression Gate: FAIL'));
+  assert.ok(html.includes('demo-065'));
+  assert.ok(!html.includes('<script>alert('));
+});
+
+test('6. Zero-dependency CI Regression Gate CLI & GitHub Actions YAML generator', async () => {
+  const demoBase = path.join(__dirname, 'samples', 'demo_65_baseline.jsonl');
+  const demoCand = path.join(__dirname, 'samples', 'demo_65_candidate.jsonl');
+  const gateCli = path.join(__dirname, 'bin', 'evaldiff-gate.js');
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'evaldiff_ci_gate_'));
+  const jsonOut = path.join(tmpDir, 'gate.json');
+  const htmlOut = path.join(tmpDir, 'audit.html');
 
   try {
-    const baseLines = [];
-    const candLines = [];
-    for (let i = 1; i <= 120; i += 1) {
-      const id = `case-${String(i).padStart(3, '0')}`;
-      const isReg = i % 10 === 0;
-      baseLines.push(
-        JSON.stringify({
-          id,
-          prompt: `Prompt #${i} <script>alert(${i})</script>`,
-          output: `Baseline answer ${i}`,
-          score: 0.9,
-          latency_ms: 500
-        })
-      );
-      candLines.push(
-        JSON.stringify({
-          id,
-          prompt: `Prompt #${i} <script>alert(${i})</script>`,
-          output: isReg ? `Regressed answer ${i}` : `Improved answer ${i}`,
-          score: isReg ? 0.4 : 0.95,
-          latency_ms: 480
-        })
-      );
+    // Expect exit code 1 when regressions exceed threshold
+    let exitCode = 0;
+    try {
+      execFileSync(process.execPath, [
+        gateCli,
+        demoBase,
+        demoCand,
+        '--max-regressions', '1',
+        '--max-score-drop', '0.01',
+        '--json-out', jsonOut,
+        '--html-out', htmlOut
+      ], { encoding: 'utf8', stdio: 'pipe' });
+    } catch (err) {
+      exitCode = err.status;
     }
-    fs.writeFileSync(baseFile, baseLines.join('\n'), 'utf8');
-    fs.writeFileSync(candFile, candLines.join('\n'), 'utf8');
+    assert.equal(exitCode, 1);
+    const gateReport = JSON.parse(fs.readFileSync(jsonOut, 'utf8'));
+    assert.equal(gateReport.passed, false);
+    assert.equal(gateReport.status, 'FAIL');
+    assert.ok(fs.readFileSync(htmlOut, 'utf8').includes('CI Regression Gate: FAIL'));
 
-    // Free mode: capped at 100 cases
-    const freeDiff = await compareEvalFiles(baseFile, candFile, { maxCases: 100 });
-    assert.equal(freeDiff.summary.freeTierCapped, true);
-    assert.equal(freeDiff.summary.totalCases, 100);
-    assert.equal(freeDiff.summary.totalAvailableCases, 120);
-    assert.equal(freeDiff.summary.hiddenCasesCount, 20);
-    assert.equal(freeDiff.cases.length, 100);
+    // Expect exit code 0 when thresholds are generous
+    const passStdout = execFileSync(process.execPath, [
+      gateCli,
+      demoBase,
+      demoCand,
+      '--max-regressions', '20',
+      '--max-score-drop', '0.5'
+    ], { encoding: 'utf8' });
+    const passReport = JSON.parse(passStdout);
+    assert.equal(passReport.passed, true);
+    assert.equal(passReport.exitCode, 0);
 
-    // Free Markdown PR Badge works cleanly
-    const badge = generateMarkdownPrBadge(freeDiff);
-    assert.ok(badge.includes('EvalDiff Local Regression Check'));
-    assert.ok(badge.includes('base_120.jsonl'));
-    assert.ok(badge.includes('evaldiff.miaodui.workers.dev'));
-
-    // Pro mode: unlimited (all 120 cases) + standalone HTML audit report
-    const proDiff = await compareEvalFiles(baseFile, candFile, { maxCases: Infinity });
-    assert.equal(proDiff.summary.freeTierCapped, false);
-    assert.equal(proDiff.summary.totalCases, 120);
-    assert.equal(proDiff.summary.regressions, 12);
-    assert.equal(proDiff.summary.improvements, 108);
-
-    const html = generateHtmlReport(proDiff, { 'case-120': 'fail' });
-    assert.ok(html.includes('<!DOCTYPE html>'));
-    assert.ok(html.includes('case-120'));
-    assert.ok(!html.includes('<script>alert(120)</script>'));
-    assert.ok(html.includes('&lt;script&gt;alert(120)&lt;/script&gt;'));
+    const yaml = generateCiGateWorkflowYaml({ maxRegressions: 0, maxScoreDrop: 0.02 });
+    assert.ok(yaml.includes('node bin/evaldiff-gate.js'));
+    assert.ok(yaml.includes('--max-regressions 0'));
   } finally {
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }

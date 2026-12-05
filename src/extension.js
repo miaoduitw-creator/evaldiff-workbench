@@ -7,9 +7,12 @@ const path = require('path');
 const crypto = require('crypto');
 const {
   DEFAULTS,
+  escapeHtml,
   streamParseJsonl,
   compareEvalFiles,
   queryDiffCases,
+  evaluateCiGate,
+  generateCiGateWorkflowYaml,
   generateHtmlReport,
   generateCsvReport,
   generateMarkdownPrBadge
@@ -37,7 +40,9 @@ function getRuntimeState(context) {
     maxFileSizeMB: cfg.get('maxFileSizeMB', DEFAULTS.maxFileSizeMB),
     maxBufferedBytes: cfg.get('maxBufferedMB', 64) * 1024 * 1024,
     scoreRegressionThreshold: cfg.get('scoreRegressionThreshold', DEFAULTS.scoreRegressionThreshold),
-    freeDiffRowLimit: Math.min(100, cfg.get('freeDiffRowLimit', DEFAULTS.freeDiffRowLimit)),
+    freeDiffRowLimit: Math.min(50, cfg.get('freeDiffRowLimit', DEFAULTS.freeDiffRowLimit)),
+    ciGateMaxRegressions: cfg.get('ciGateMaxRegressions', 0),
+    ciGateMaxScoreDrop: cfg.get('ciGateMaxScoreDrop', 0.02),
     polarCheckoutUrl: cfg.get('polarCheckoutUrl', POLAR_SOLO_CHECKOUT) || POLAR_SOLO_CHECKOUT,
     polarTeamCheckoutUrl: cfg.get('polarTeamCheckoutUrl', POLAR_TEAM_CHECKOUT) || POLAR_TEAM_CHECKOUT,
     isPro: license.isPro,
@@ -99,6 +104,10 @@ async function reloadActiveDiffSession(context) {
     maxCases: state.isPro ? Infinity : state.freeDiffRowLimit
   });
   activeSession.diffResult = diffResult;
+  activeSession.ciGate = evaluateCiGate(diffResult, {
+    maxRegressions: state.ciGateMaxRegressions,
+    maxScoreDrop: state.ciGateMaxScoreDrop
+  });
   activeSession.panel.webview.html = buildDiffWebviewHtml(state.isPro, state.tier);
 }
 
@@ -106,7 +115,7 @@ async function activateLicenseFlow(context) {
   const state = getRuntimeState(context);
   const keyInput = await vscode.window.showInputBox({
     title: 'EvalDiff: Activate Pro License Key',
-    prompt: 'Enter your Polar.sh license key to unlock unlimited diffing & HTML/CSV regression reports (connects to api.polar.sh once to activate).',
+    prompt: '100% local JSONL processing (zero prompt uploads). Your Polar.sh license key validates once online, then caches offline in VS Code globalState.',
     placeHolder: 'EVD-SOLO-XXXX-XXXX or EVD-TEAM-XXXX-XXXX',
     ignoreFocusOut: true
   });
@@ -132,19 +141,19 @@ async function activateLicenseFlow(context) {
     const choice = await vscode.window.showErrorMessage(
       `EvalDiff License Activation Failed: ${result.error}`,
       'Try Again',
-      'Upgrade to Pro ($29/yr)'
+      'Get Solo Pro ($29 One-Time)'
     );
     if (choice === 'Try Again') {
       return activateLicenseFlow(context);
     }
-    if (choice === 'Upgrade to Pro ($29/yr)') {
+    if (choice === 'Get Solo Pro ($29 One-Time)') {
       vscode.env.openExternal(vscode.Uri.parse(state.polarCheckoutUrl));
     }
     return false;
   }
 
   vscode.window.showInformationMessage(
-    `EvalDiff ${result.record.tier} activated! Unlimited JSONL diffing & offline HTML/CSV audit reports are now unlocked.`
+    `EvalDiff ${result.record.tier} activated! Unlimited diffing, Offline HTML/CSV Audit Reports & CI Regression Gate unlocked.`
   );
   await reloadActiveDiffSession(context);
   return true;
@@ -156,12 +165,12 @@ async function manageLicenseFlow(context) {
   if (!state.isPro) {
     const title = state.licenseExpired
       ? 'EvalDiff License Expired (Free Mode Active)'
-      : 'EvalDiff Free Tier (Up to 100 cases/diff)';
+      : 'EvalDiff Free Tier (50-row diff preview · 100% Local)';
     const pick = await vscode.window.showQuickPick(
       [
-        { label: '$(key) Activate Pro License Key', action: 'activate', detail: 'Enter your Polar.sh Solo Pro or Team Pro key' },
-        { label: '$(rocket) Upgrade to Solo Pro ($29/yr)', action: 'buySolo', detail: 'Unlimited diffing + HTML/CSV audit reports via Polar.sh' },
-        { label: '$(organization) Upgrade to Team 5-Seat ($99/yr)', action: 'buyTeam', detail: '5 seats + consolidated invoice via Polar.sh' }
+        { label: '$(key) Activate Pro License Key', action: 'activate', detail: 'Validates once online via Polar.sh, then caches offline' },
+        { label: '$(rocket) Unlock Solo Pro — $29 One-Time (No Subscription)', action: 'buySolo', detail: '1 Year Updates + Perpetual Fallback · 3 Devices · 30-Day Refund' },
+        { label: '$(organization) Unlock Team 5-Seat — $99 One-Time', action: 'buyTeam', detail: '15 Devices · Commercial VAT Invoice via Polar.sh' }
       ],
       { title, placeHolder: 'Select an option' }
     );
@@ -177,7 +186,7 @@ async function manageLicenseFlow(context) {
   }
 
   const rec = state.licenseRecord;
-  const expText = rec && rec.expiresAt ? `Expires: ${rec.expiresAt.slice(0, 10)}` : 'No expiry date set';
+  const expText = rec && rec.expiresAt ? `Updates/Expiry: ${rec.expiresAt.slice(0, 10)}` : 'Perpetual One-Time License';
   const pick = await vscode.window.showQuickPick(
     [
       {
@@ -188,7 +197,7 @@ async function manageLicenseFlow(context) {
       {
         label: '$(sync) Re-validate License Online (Polar.sh)',
         action: 'revalidate',
-        detail: 'Explicitly check subscription renewal status with Polar.sh'
+        detail: 'Explicitly check license status with Polar.sh'
       },
       {
         label: '$(trash) Deactivate License on This Device',
@@ -219,7 +228,7 @@ async function manageLicenseFlow(context) {
   } else if (pick.action === 'deactivate') {
     await deactivateLocalLicense(context.globalState);
     vscode.window.showInformationMessage(
-      'EvalDiff license cleared on this device. To free a seat before activating on another machine, manage activations in your Polar.sh customer portal.'
+      'EvalDiff license cleared on this device. To free a device slot, manage activations in your Polar.sh customer portal.'
     );
     await reloadActiveDiffSession(context);
   }
@@ -227,32 +236,38 @@ async function manageLicenseFlow(context) {
 
 async function exportReportFlow(context, format = 'html') {
   if (!activeSession || activeSession.mode !== 'diff') {
-    vscode.window.showInformationMessage('Open an EvalDiff comparison first before exporting a report.');
+    vscode.window.showInformationMessage('Open an EvalDiff comparison (or run "EvalDiff: Open Built-in Sample Diff Demo") first.');
     return;
   }
   const state = getRuntimeState(context);
   if (!state.isPro) {
+    // Open rich frosted-glass preview directly inside Webview instead of a plain text toast
+    if (activeSession.panel) {
+      activeSession.panel.webview.postMessage({
+        type: 'openReportPreview',
+        format,
+        summary: activeSession.diffResult.summary,
+        ciGate: activeSession.ciGate,
+        previewCases: activeSession.diffResult.cases.slice(0, 5)
+      });
+      return;
+    }
     const choice = await vscode.window.showInformationMessage(
-      'Exporting standalone offline HTML/CSV Regression Audit Reports is a Pro feature ($29/yr Solo or $99/yr Team 5-Seat via Polar.sh).',
+      'Exporting standalone Offline HTML/CSV Audit Reports is a Pro feature ($29 One-Time, no subscription · 30-day refund).',
       'Activate License Key',
-      'Upgrade to Pro ($29/yr)',
-      'Team 5-Seat ($99/yr)'
+      'Unlock Solo Pro ($29 One-Time)'
     );
     if (choice === 'Activate License Key') {
       const ok = await activateLicenseFlow(context);
-      if (ok) {
-        return exportReportFlow(context, format);
-      }
-    } else if (choice === 'Upgrade to Pro ($29/yr)') {
+      if (ok) return exportReportFlow(context, format);
+    } else if (choice === 'Unlock Solo Pro ($29 One-Time)') {
       vscode.env.openExternal(vscode.Uri.parse(state.polarCheckoutUrl));
-    } else if (choice === 'Team 5-Seat ($99/yr)') {
-      vscode.env.openExternal(vscode.Uri.parse(state.polarTeamCheckoutUrl));
     }
     return;
   }
 
   const ext = format === 'csv' ? 'csv' : 'html';
-  const defaultName = `evaldiff_regression_report_${Date.now()}.${ext}`;
+  const defaultName = `evaldiff_audit_report_${Date.now()}.${ext}`;
   const saveUri = await vscode.window.showSaveDialog({
     defaultUri: vscode.Uri.file(path.join(path.dirname(activeSession.candidatePath), defaultName)),
     filters: ext === 'csv' ? { 'CSV Report': ['csv'] } : { 'HTML Audit Report': ['html'] }
@@ -264,12 +279,159 @@ async function exportReportFlow(context, format = 'html') {
   const content =
     ext === 'csv'
       ? generateCsvReport(activeSession.diffResult, activeSession.reviews)
-      : generateHtmlReport(activeSession.diffResult, activeSession.reviews);
+      : generateHtmlReport(activeSession.diffResult, activeSession.reviews, { ciGate: activeSession.ciGate });
 
   await fs.promises.writeFile(saveUri.fsPath, content, 'utf8');
   vscode.window.showInformationMessage(
     `EvalDiff ${ext.toUpperCase()} audit report saved to ${path.basename(saveUri.fsPath)}`
   );
+}
+
+async function runCiGateFlow(context) {
+  const state = getRuntimeState(context);
+  let diffResult = activeSession && activeSession.mode === 'diff' ? activeSession.diffResult : null;
+  let candidatePath = activeSession ? activeSession.candidatePath : null;
+
+  if (!diffResult) {
+    const picked = await pickTwoJsonlFiles();
+    if (!picked) return;
+    diffResult = await compareEvalFiles(picked[0], picked[1], {
+      maxFileSizeMB: state.maxFileSizeMB,
+      maxBufferedBytes: state.maxBufferedBytes,
+      scoreRegressionThreshold: state.scoreRegressionThreshold,
+      maxCases: Infinity
+    });
+    candidatePath = picked[1];
+  }
+
+  const gate = evaluateCiGate(diffResult, {
+    maxRegressions: state.ciGateMaxRegressions,
+    maxScoreDrop: state.ciGateMaxScoreDrop
+  });
+
+  const yamlSnippet = generateCiGateWorkflowYaml({
+    baselineFile: diffResult.summary.baselineFile,
+    candidateFile: diffResult.summary.candidateFile,
+    maxRegressions: state.ciGateMaxRegressions,
+    maxScoreDrop: state.ciGateMaxScoreDrop
+  });
+
+  const choice = await vscode.window.showInformationMessage(
+    `CI Regression Gate [${gate.status}] — ${gate.summaryLabel} (Exit Code: ${gate.exitCode})`,
+    'Copy GitHub Actions YAML',
+    'Save Gate JSON Report',
+    'Copy JSON Summary'
+  );
+
+  if (choice === 'Copy GitHub Actions YAML') {
+    await vscode.env.clipboard.writeText(yamlSnippet);
+    vscode.window.showInformationMessage('GitHub Actions CI Regression Gate YAML copied to clipboard!');
+  } else if (choice === 'Copy JSON Summary') {
+    await vscode.env.clipboard.writeText(JSON.stringify(gate, null, 2));
+    vscode.window.showInformationMessage('CI Regression Gate JSON summary copied to clipboard!');
+  } else if (choice === 'Save Gate JSON Report') {
+    const saveUri = await vscode.window.showSaveDialog({
+      defaultUri: vscode.Uri.file(
+        path.join(candidatePath ? path.dirname(candidatePath) : os.homedir(), 'evaldiff-ci-gate.json')
+      ),
+      filters: { 'JSON Report': ['json'] }
+    });
+    if (saveUri) {
+      await fs.promises.writeFile(saveUri.fsPath, JSON.stringify(gate, null, 2), 'utf8');
+      vscode.window.showInformationMessage(`Saved CI Gate report to ${path.basename(saveUri.fsPath)}`);
+    }
+  }
+}
+
+async function openDiffWorkbench(context, baselinePath, candidatePath, titlePrefix = 'EvalDiff') {
+  const state = getRuntimeState(context);
+  const reviewKey = makeReviewStateKey(baselinePath, candidatePath);
+  const reviews = { ...(context.workspaceState.get(reviewKey, {})) };
+
+  const diffResult = await vscode.window.withProgress(
+    {
+      location: vscode.ProgressLocation.Notification,
+      title: 'EvalDiff: Streaming & comparing JSONL files (100% Local · Read-Only)...',
+      cancellable: false
+    },
+    () =>
+      compareEvalFiles(baselinePath, candidatePath, {
+        maxFileSizeMB: state.maxFileSizeMB,
+        maxBufferedBytes: state.maxBufferedBytes,
+        scoreRegressionThreshold: state.scoreRegressionThreshold,
+        maxCases: state.isPro ? Infinity : state.freeDiffRowLimit
+      })
+  );
+
+  const ciGate = evaluateCiGate(diffResult, {
+    maxRegressions: state.ciGateMaxRegressions,
+    maxScoreDrop: state.ciGateMaxScoreDrop
+  });
+
+  const panel = vscode.window.createWebviewPanel(
+    'evaldiffWorkbench',
+    `${titlePrefix}: ${path.basename(baselinePath)} vs ${path.basename(candidatePath)}`,
+    vscode.ViewColumn.One,
+    { enableScripts: true, retainContextWhenHidden: false }
+  );
+
+  activeSession = { mode: 'diff', panel, baselinePath, candidatePath, diffResult, ciGate, reviews, reviewKey };
+  panel.webview.html = buildDiffWebviewHtml(state.isPro, state.tier);
+
+  panel.webview.onDidReceiveMessage(async (msg) => {
+    if (!activeSession || activeSession.mode !== 'diff') {
+      return;
+    }
+    const curState = getRuntimeState(context);
+    if (msg.type === 'queryPage') {
+      const pageData = queryDiffCases(activeSession.diffResult, {
+        ...(msg.query || {}),
+        pageSize: curState.pageSize,
+        reviews: activeSession.reviews
+      });
+      panel.webview.postMessage({
+        type: 'pageData',
+        summary: activeSession.diffResult.summary,
+        ciGate: activeSession.ciGate,
+        pageData
+      });
+    } else if (msg.type === 'setReview') {
+      activeSession.reviews[msg.caseId] = msg.reviewStatus;
+      await context.workspaceState.update(activeSession.reviewKey, activeSession.reviews);
+      const pageData = queryDiffCases(activeSession.diffResult, {
+        ...(msg.query || {}),
+        pageSize: curState.pageSize,
+        reviews: activeSession.reviews
+      });
+      panel.webview.postMessage({
+        type: 'pageData',
+        summary: activeSession.diffResult.summary,
+        ciGate: activeSession.ciGate,
+        pageData
+      });
+    } else if (msg.type === 'copyPrBadge') {
+      const md = generateMarkdownPrBadge(activeSession.diffResult);
+      await vscode.env.clipboard.writeText(md);
+      vscode.window.showInformationMessage('EvalDiff PR Regression Badge copied to clipboard!');
+    } else if (msg.type === 'runCiGate') {
+      await runCiGateFlow(context);
+    } else if (msg.type === 'unlockPro') {
+      const targetUrl = msg.tier === 'team' ? curState.polarTeamCheckoutUrl : curState.polarCheckoutUrl;
+      vscode.env.openExternal(vscode.Uri.parse(targetUrl));
+    } else if (msg.type === 'activateLicense') {
+      await activateLicenseFlow(context);
+    } else if (msg.type === 'manageLicense') {
+      await manageLicenseFlow(context);
+    } else if (msg.type === 'exportReport') {
+      await exportReportFlow(context, msg.format);
+    }
+  });
+
+  panel.onDidDispose(() => {
+    if (activeSession && activeSession.reviewKey === reviewKey) {
+      activeSession = null;
+    }
+  });
 }
 
 function getNonce() {
@@ -278,7 +440,7 @@ function getNonce() {
 
 function buildDiffWebviewHtml(isPro, tierLabel) {
   const nonce = getNonce();
-  const safeTier = String(tierLabel || (isPro ? 'Solo Pro' : 'Free')).replace(/</g, '&lt;');
+  const safeTier = escapeHtml(tierLabel || (isPro ? 'Solo Pro' : 'Free'));
   return `<!DOCTYPE html>
 <html lang="en">
 <head>
@@ -301,11 +463,12 @@ function buildDiffWebviewHtml(isPro, tierLabel) {
     }
     * { box-sizing: border-box; }
     body { margin: 0; padding: 16px; background: var(--bg); color: var(--fg); font-family: var(--vscode-font-family); font-size: 13px; }
-    .header { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 12px; margin-bottom: 14px; }
+    .header { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 12px; margin-bottom: 12px; }
     .title-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
     .title { font-size: 18px; font-weight: 700; }
     .tier-pill { font-size: 11px; font-weight: 700; padding: 2px 8px; border-radius: 999px; background: ${isPro ? 'rgba(74,222,128,0.2)' : 'rgba(148,163,184,0.2)'}; color: ${isPro ? '#4ade80' : '#cbd5e1'}; }
-    .subtitle { font-size: 12px; color: var(--muted); margin-top: 2px; }
+    .privacy-pill { font-size: 11px; padding: 2px 8px; border-radius: 999px; background: rgba(16,185,129,0.14); border: 1px solid rgba(16,185,129,0.35); color: #86efac; }
+    .subtitle { font-size: 12px; color: var(--muted); margin-top: 3px; }
     .pro-banner {
       display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 10px;
       padding: 10px 14px; border-radius: 6px; margin-bottom: 14px;
@@ -347,10 +510,41 @@ function buildDiffWebviewHtml(isPro, tierLabel) {
     .pane-title { font-size: 11px; color: var(--muted); margin-bottom: 4px; font-family: var(--vscode-font-family); font-weight: 600; }
     .diff-add { background: rgba(34,197,94,0.28); text-decoration: none; border-radius: 2px; padding: 0 2px; }
     .diff-del { background: rgba(239,68,68,0.28); text-decoration: line-through; border-radius: 2px; padding: 0 2px; }
+    .locked-footer-card {
+      margin-top: 14px; padding: 16px 18px; border-radius: 8px;
+      background: linear-gradient(90deg, rgba(14,165,233,0.15), rgba(37,99,235,0.12));
+      border: 1px solid rgba(56,189,248,0.5);
+      display: none; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 12px;
+    }
+    .locked-title { font-size: 14px; font-weight: 700; margin-bottom: 4px; }
+    .locked-sub { font-size: 12px; color: var(--muted); }
     .pager { display: flex; justify-content: space-between; align-items: center; margin-top: 14px; padding-top: 10px; border-top: 1px solid var(--border); }
     .review-pass { border-color: var(--success); color: var(--success); }
     .review-fail { border-color: var(--danger); color: var(--danger); }
     .empty { text-align: center; padding: 36px; color: var(--muted); }
+
+    /* Frosted-Glass HTML Audit Report Preview Modal */
+    .modal-backdrop {
+      position: fixed; inset: 0; background: rgba(0,0,0,0.72);
+      display: none; align-items: center; justify-content: center; z-index: 99; padding: 20px;
+    }
+    .modal-backdrop.open { display: flex; }
+    .modal {
+      width: 100%; max-width: 820px; max-height: 90vh; overflow-y: auto;
+      background: #0f172a; color: #e2e8f0; border: 1px solid #334155;
+      border-radius: 10px; padding: 20px; box-shadow: 0 24px 60px rgba(0,0,0,0.6);
+    }
+    .modal-head { display: flex; justify-content: space-between; align-items: center; margin-bottom: 12px; }
+    .preview-table { width: 100%; border-collapse: collapse; font-size: 12px; margin-top: 10px; }
+    .preview-table th, .preview-table td { border-bottom: 1px solid #263449; padding: 8px; text-align: left; }
+    .preview-table th { background: #162033; color: #cbd5e1; }
+    .frosted-zone { position: relative; margin-top: 4px; overflow: hidden; border-radius: 6px; }
+    .frosted-blur { filter: blur(4px); opacity: 0.45; pointer-events: none; user-select: none; }
+    .frosted-overlay {
+      position: absolute; inset: 0; display: flex; flex-direction: column;
+      align-items: center; justify-content: center; text-align: center; padding: 18px;
+      background: linear-gradient(180deg, rgba(15,23,42,0.35), rgba(15,23,42,0.92));
+    }
   </style>
 </head>
 <body>
@@ -358,12 +552,14 @@ function buildDiffWebviewHtml(isPro, tierLabel) {
     <div>
       <div class="title-row">
         <span class="title">EvalDiff — AI Eval Regression Workbench</span>
-        <span class="tier-pill">${safeTier}</span>
+        <span class="tier-pill">v0.3.0 · ${safeTier}</span>
+        <span class="privacy-pill">100% Local JSONL · Zero Prompt Uploads</span>
       </div>
       <div class="subtitle" id="filesSubtitle">Loading read-only streaming diff...</div>
     </div>
     <div style="display:flex; gap:6px; flex-wrap:wrap;">
       <button class="btn" id="btnCopyPrBadge">Copy PR Badge</button>
+      <button class="btn" id="btnCiGate">CI Gate</button>
       <button class="btn" id="btnExportHtml">Export HTML Report ${isPro ? '' : '[Pro]'}</button>
       <button class="btn" id="btnExportCsv">Export CSV ${isPro ? '' : '[Pro]'}</button>
       <button class="btn" id="btnLicense">${isPro ? 'License Status' : 'Activate Key'}</button>
@@ -372,12 +568,12 @@ function buildDiffWebviewHtml(isPro, tierLabel) {
 
   <div class="pro-banner" id="proBanner" style="display:${isPro ? 'none' : 'flex'};">
     <div id="proBannerText">
-      <strong>100% Local &amp; Read-Only</strong> · Free tier compares up to 100 cases with summary KPIs.
+      <strong>100% Local JSONL Processing</strong> · Free tier previews up to 50 rows; Pro license validates once online then caches offline.
     </div>
     <div style="display:flex; gap:8px; flex-wrap:wrap;">
       <button class="btn" id="btnActivateKeyBanner">Activate License Key</button>
-      <button class="btn btn-primary" id="btnUnlockPro">Upgrade to Pro ($29/yr)</button>
-      <button class="btn" id="btnUnlockTeam">Team 5-Seat ($99/yr)</button>
+      <button class="btn btn-primary" id="btnUnlockPro">Unlock Solo Pro — $29 One-Time</button>
+      <button class="btn" id="btnUnlockTeam">Team 5-Seat ($99 One-Time)</button>
     </div>
   </div>
 
@@ -408,11 +604,63 @@ function buildDiffWebviewHtml(isPro, tierLabel) {
 
   <div id="casesContainer"></div>
 
+  <div class="locked-footer-card" id="lockedFooterCard">
+    <div>
+      <div class="locked-title" id="lockedFooterTitle"></div>
+      <div class="locked-sub">
+        <strong>$29 One-Time (No Subscription · 1 Year Updates + Perpetual Fallback · 3 Devices)</strong> · Instant Polar key emailed in 10s · 30-Day Refund
+      </div>
+    </div>
+    <div style="display:flex; gap:8px; flex-wrap:wrap;">
+      <button class="btn" id="btnLockedActivate">Activate License Key</button>
+      <button class="btn btn-primary" id="btnLockedBuySolo">Unlock Solo Pro — $29 One-Time</button>
+      <button class="btn" id="btnLockedBuyTeam">Team 5-Seat ($99)</button>
+    </div>
+  </div>
+
   <div class="pager">
     <div id="pagerInfo">Page 1 / 1</div>
     <div style="display:flex; gap:8px;">
       <button class="btn" id="btnPrev">← Prev Page</button>
       <button class="btn" id="btnNext">Next Page →</button>
+    </div>
+  </div>
+
+  <!-- Frosted-Glass Pro HTML Audit Report Preview Modal -->
+  <div class="modal-backdrop" id="previewModal">
+    <div class="modal">
+      <div class="modal-head">
+        <div>
+          <strong style="font-size:16px;">Offline HTML Audit Report — Live Preview (Pro)</strong>
+          <div style="font-size:12px;color:#94a3b8;margin-top:2px;">Self-contained single HTML file · Shareable in GitHub PRs &amp; Slack · 100% XSS-safe</div>
+        </div>
+        <button class="btn" id="btnCloseModal">Close</button>
+      </div>
+      <div id="previewModalKpis" class="kpi-grid"></div>
+      <table class="preview-table">
+        <thead>
+          <tr><th>Case ID</th><th>Status</th><th>Score Δ</th><th>Latency Δ</th><th>Prompt</th></tr>
+        </thead>
+        <tbody id="previewModalVisibleRows"></tbody>
+      </table>
+      <div class="frosted-zone">
+        <table class="preview-table frosted-blur">
+          <tbody id="previewModalBlurredRows"></tbody>
+        </table>
+        <div class="frosted-overlay">
+          <div style="font-size:15px;font-weight:700;color:#f8fafc;margin-bottom:6px;" id="previewModalUnlockMsg">
+            Unlock Full Offline HTML &amp; CSV Audit Report + Unlimited Rows
+          </div>
+          <div style="font-size:12px;color:#cbd5e1;margin-bottom:12px;">
+            $29 One-Time License (No Subscription · 3 Devices · 30-Day No-Questions-Asked Refund) · Validates once online, then caches offline.
+          </div>
+          <div style="display:flex;gap:8px;flex-wrap:wrap;justify-content:center;">
+            <button class="btn btn-primary" id="btnModalBuySolo">Unlock Solo Pro — $29 One-Time</button>
+            <button class="btn" id="btnModalBuyTeam">Team 5-Seat ($99 One-Time)</button>
+            <button class="btn" id="btnModalActivate">I Have a License Key</button>
+          </div>
+        </div>
+      </div>
     </div>
   </div>
 
@@ -484,56 +732,97 @@ function buildDiffWebviewHtml(isPro, tierLabel) {
     document.getElementById('btnCopyPrBadge').addEventListener('click', () => {
       vscode.postMessage({ type: 'copyPrBadge' });
     });
-    document.getElementById('btnUnlockPro').addEventListener('click', () => {
-      vscode.postMessage({ type: 'unlockPro', tier: 'solo' });
+    document.getElementById('btnCiGate').addEventListener('click', () => {
+      vscode.postMessage({ type: 'runCiGate' });
     });
-    document.getElementById('btnUnlockTeam').addEventListener('click', () => {
-      vscode.postMessage({ type: 'unlockPro', tier: 'team' });
+    document.getElementById('btnUnlockPro').addEventListener('click', () => vscode.postMessage({ type: 'unlockPro', tier: 'solo' }));
+    document.getElementById('btnUnlockTeam').addEventListener('click', () => vscode.postMessage({ type: 'unlockPro', tier: 'team' }));
+    document.getElementById('btnActivateKeyBanner').addEventListener('click', () => vscode.postMessage({ type: 'activateLicense' }));
+    document.getElementById('btnLockedBuySolo').addEventListener('click', () => vscode.postMessage({ type: 'unlockPro', tier: 'solo' }));
+    document.getElementById('btnLockedBuyTeam').addEventListener('click', () => vscode.postMessage({ type: 'unlockPro', tier: 'team' }));
+    document.getElementById('btnLockedActivate').addEventListener('click', () => vscode.postMessage({ type: 'activateLicense' }));
+    document.getElementById('btnLicense').addEventListener('click', () => vscode.postMessage({ type: 'manageLicense' }));
+    document.getElementById('btnExportHtml').addEventListener('click', () => vscode.postMessage({ type: 'exportReport', format: 'html' }));
+    document.getElementById('btnExportCsv').addEventListener('click', () => vscode.postMessage({ type: 'exportReport', format: 'csv' }));
+
+    document.getElementById('btnCloseModal').addEventListener('click', () => {
+      document.getElementById('previewModal').classList.remove('open');
     });
-    document.getElementById('btnActivateKeyBanner').addEventListener('click', () => {
+    document.getElementById('btnModalBuySolo').addEventListener('click', () => vscode.postMessage({ type: 'unlockPro', tier: 'solo' }));
+    document.getElementById('btnModalBuyTeam').addEventListener('click', () => vscode.postMessage({ type: 'unlockPro', tier: 'team' }));
+    document.getElementById('btnModalActivate').addEventListener('click', () => {
+      document.getElementById('previewModal').classList.remove('open');
       vscode.postMessage({ type: 'activateLicense' });
-    });
-    document.getElementById('btnLicense').addEventListener('click', () => {
-      vscode.postMessage({ type: 'manageLicense' });
-    });
-    document.getElementById('btnExportHtml').addEventListener('click', () => {
-      vscode.postMessage({ type: 'exportReport', format: 'html' });
-    });
-    document.getElementById('btnExportCsv').addEventListener('click', () => {
-      vscode.postMessage({ type: 'exportReport', format: 'csv' });
     });
 
     window.addEventListener('message', (event) => {
       const msg = event.data;
+
+      if (msg.type === 'openReportPreview') {
+        const s = msg.summary;
+        const gate = msg.ciGate;
+        document.getElementById('previewModalKpis').innerHTML = [
+          { label: 'Total Dataset', val: s.totalAvailableCases + ' rows', cls: '' },
+          { label: 'Total Regressions', val: (s.totalRegressionsAll ?? s.regressions), cls: 'neg' },
+          { label: 'Avg Score Δ', val: s.avgScoreDelta !== null ? (s.avgScoreDelta > 0 ? '+' : '') + s.avgScoreDelta : 'N/A', cls: (s.avgScoreDelta || 0) < 0 ? 'neg' : 'pos' },
+          { label: 'CI Gate Status', val: gate ? gate.status : 'READY', cls: gate && !gate.passed ? 'neg' : 'pos' }
+        ].map(k => '<div class="kpi"><div class="kpi-label">' + k.label + '</div><div class="kpi-val ' + k.cls + '">' + esc(k.val) + '</div></div>').join('');
+
+        const rows = msg.previewCases || [];
+        const renderRow = (c) =>
+          '<tr><td><code>' + esc(c.id) + '</code></td><td><span class="badge badge-' + esc(c.status) + '">' + esc(c.status.toUpperCase()) + '</span></td><td>' +
+          (c.scoreDelta !== null ? (c.scoreDelta > 0 ? '+' : '') + c.scoreDelta : 'N/A') + '</td><td>' +
+          (c.latencyDeltaMs !== null ? (c.latencyDeltaMs > 0 ? '+' : '') + c.latencyDeltaMs + 'ms' : 'N/A') + '</td><td>' +
+          esc((c.prompt || '').slice(0, 72)) + '</td></tr>';
+
+        document.getElementById('previewModalVisibleRows').innerHTML = rows.slice(0, 2).map(renderRow).join('');
+        const blurSource = rows.slice(2, 5).length ? rows.slice(2, 5) : rows.slice(0, 3);
+        document.getElementById('previewModalBlurredRows').innerHTML = blurSource.map(renderRow).join('');
+        document.getElementById('previewModalUnlockMsg').textContent =
+          'Export all ' + s.totalAvailableCases + ' rows to standalone Offline ' + (msg.format || 'HTML').toUpperCase() + ' Audit Report';
+        document.getElementById('previewModal').classList.add('open');
+        return;
+      }
+
       if (msg.type !== 'pageData') return;
 
       const s = msg.summary;
+      const gate = msg.ciGate;
       document.getElementById('filesSubtitle').textContent =
-        'Baseline: ' + s.baselineFile + '  vs  Candidate: ' + s.candidateFile + '  (Read-Only Streaming Mode)';
+        'Baseline: ' + s.baselineFile + '  vs  Candidate: ' + s.candidateFile + '  (100% Local Read-Only Streaming)';
 
+      const lockedCard = document.getElementById('lockedFooterCard');
       if (s.freeTierCapped) {
+        const hiddenRegMsg = (s.hiddenRegressionsCount || 0) > 0
+          ? ' · <span class="neg">' + s.hiddenRegressionsCount + ' hidden regressions (Pass → Fail)</span> found in remaining ' + s.hiddenCasesCount + ' rows'
+          : ' · ' + s.hiddenCasesCount + ' additional rows available in Pro';
         document.getElementById('proBannerText').innerHTML =
-          '<strong>Showing ' + s.totalCases + ' of ' + s.totalAvailableCases + ' cases on Free tier</strong> · ' +
-          s.hiddenCasesCount + ' additional cases + HTML/CSV audit reports unlocked in Pro.';
+          '<strong>Showing ' + s.totalCases + ' of ' + s.totalAvailableCases + ' rows</strong>' + hiddenRegMsg +
+          ' — Unlock with Solo Pro ($29 one-time, no subscription).';
+        document.getElementById('lockedFooterTitle').innerHTML =
+          'Showing ' + s.totalCases + ' of ' + s.totalAvailableCases + ' rows' + hiddenRegMsg;
+        lockedCard.style.display = 'flex';
+      } else {
+        lockedCard.style.display = 'none';
       }
 
       const fmtPct = (v) => ((v || 0) * 100).toFixed(1) + '%';
       const fmtSigned = (v, unit) => v === null || v === undefined ? 'N/A' : (v > 0 ? '+' : '') + v + (unit || '');
 
       document.getElementById('kpiGrid').innerHTML = [
-        { label: 'Cases Compared', val: s.totalCases + (s.freeTierCapped ? ' / ' + s.totalAvailableCases : ''), cls: '' },
-        { label: 'Regressions', val: s.regressions + ' (' + fmtPct(s.regressionRate) + ')', cls: s.regressions > 0 ? 'neg' : 'pos' },
+        { label: 'Rows Shown / Total', val: s.totalCases + (s.freeTierCapped ? ' / ' + s.totalAvailableCases : ''), cls: '' },
+        { label: 'Regressions', val: s.regressions + (s.hiddenRegressionsCount ? ' (+' + s.hiddenRegressionsCount + ' hidden)' : ' (' + fmtPct(s.regressionRate) + ')'), cls: (s.regressions + (s.hiddenRegressionsCount || 0)) > 0 ? 'neg' : 'pos' },
         { label: 'Improvements', val: s.improvements + ' (' + fmtPct(s.winRate) + ')', cls: 'pos' },
         { label: 'Avg Score Δ', val: fmtSigned(s.avgScoreDelta, ''), cls: (s.avgScoreDelta || 0) < 0 ? 'neg' : 'pos' },
         { label: 'Avg Latency Δ', val: fmtSigned(s.avgLatencyDeltaMs, ' ms'), cls: (s.avgLatencyDeltaMs || 0) > 0 ? 'warn' : 'pos' },
-        { label: 'Malformed Lines', val: s.baselineMalformedCount + ' / ' + s.candidateMalformedCount, cls: (s.baselineMalformedCount + s.candidateMalformedCount) > 0 ? 'warn' : '' }
+        { label: 'CI Gate', val: gate ? gate.status : 'N/A', cls: gate && !gate.passed ? 'neg' : 'pos' }
       ].map(k => '<div class="kpi"><div class="kpi-label">' + k.label + '</div><div class="kpi-val ' + k.cls + '">' + esc(k.val) + '</div></div>').join('');
 
       const p = msg.pageData;
       state.page = p.page;
       state.totalPages = p.totalPages;
       document.getElementById('pagerInfo').textContent =
-        'Page ' + p.page + ' of ' + p.totalPages + ' (' + p.totalFiltered + ' matching cases · ' + p.pageSize + '/page)';
+        'Page ' + p.page + ' of ' + p.totalPages + ' (' + p.totalFiltered + ' matching rows · ' + p.pageSize + '/page)';
       document.getElementById('btnPrev').disabled = p.page <= 1;
       document.getElementById('btnNext').disabled = p.page >= p.totalPages;
 
@@ -606,8 +895,8 @@ function buildSingleInspectorHtml(parsed) {
   </style>
 </head>
 <body>
-  <h2>Read-Only JSONL Inspector — ${parsed.fileName.replace(/</g, '&lt;')}</h2>
-  <div class="meta">Valid rows: ${parsed.validCount} · Malformed lines: ${parsed.malformedCount} · Truncated: ${parsed.truncated ? parsed.truncationReason : 'No'}</div>
+  <h2>Read-Only JSONL Inspector — ${escapeHtml(parsed.fileName)}</h2>
+  <div class="meta">Valid rows: ${parsed.validCount} · Malformed lines: ${parsed.malformedCount} · Truncated: ${parsed.truncated ? escapeHtml(parsed.truncationReason) : 'No'}</div>
   <div id="list"></div>
   <div class="pager">
     <button id="prevBtn">← Prev</button>
@@ -642,91 +931,24 @@ function activate(context) {
   const compareCmd = vscode.commands.registerCommand('evaldiff.compareJsonl', async (uri, selectedUris) => {
     try {
       const picked = await pickTwoJsonlFiles(uri, selectedUris);
-      if (!picked) {
-        return;
-      }
-      const [baselinePath, candidatePath] = picked;
-      const state = getRuntimeState(context);
-      const reviewKey = makeReviewStateKey(baselinePath, candidatePath);
-      const reviews = { ...(context.workspaceState.get(reviewKey, {})) };
-
-      const diffResult = await vscode.window.withProgress(
-        {
-          location: vscode.ProgressLocation.Notification,
-          title: 'EvalDiff: Streaming & comparing JSONL files (Read-Only)...',
-          cancellable: false
-        },
-        () =>
-          compareEvalFiles(baselinePath, candidatePath, {
-            maxFileSizeMB: state.maxFileSizeMB,
-            maxBufferedBytes: state.maxBufferedBytes,
-            scoreRegressionThreshold: state.scoreRegressionThreshold,
-            maxCases: state.isPro ? Infinity : state.freeDiffRowLimit
-          })
-      );
-
-      const panel = vscode.window.createWebviewPanel(
-        'evaldiffWorkbench',
-        `EvalDiff: ${path.basename(baselinePath)} vs ${path.basename(candidatePath)}`,
-        vscode.ViewColumn.One,
-        { enableScripts: true, retainContextWhenHidden: false }
-      );
-
-      activeSession = { mode: 'diff', panel, baselinePath, candidatePath, diffResult, reviews, reviewKey };
-      panel.webview.html = buildDiffWebviewHtml(state.isPro, state.tier);
-
-      panel.webview.onDidReceiveMessage(async (msg) => {
-        if (!activeSession || activeSession.mode !== 'diff') {
-          return;
-        }
-        const curState = getRuntimeState(context);
-        if (msg.type === 'queryPage') {
-          const pageData = queryDiffCases(activeSession.diffResult, {
-            ...(msg.query || {}),
-            pageSize: curState.pageSize,
-            reviews: activeSession.reviews
-          });
-          panel.webview.postMessage({
-            type: 'pageData',
-            summary: activeSession.diffResult.summary,
-            pageData
-          });
-        } else if (msg.type === 'setReview') {
-          activeSession.reviews[msg.caseId] = msg.reviewStatus;
-          await context.workspaceState.update(activeSession.reviewKey, activeSession.reviews);
-          const pageData = queryDiffCases(activeSession.diffResult, {
-            ...(msg.query || {}),
-            pageSize: curState.pageSize,
-            reviews: activeSession.reviews
-          });
-          panel.webview.postMessage({
-            type: 'pageData',
-            summary: activeSession.diffResult.summary,
-            pageData
-          });
-        } else if (msg.type === 'copyPrBadge') {
-          const md = generateMarkdownPrBadge(activeSession.diffResult);
-          await vscode.env.clipboard.writeText(md);
-          vscode.window.showInformationMessage('EvalDiff PR Regression Badge copied to clipboard!');
-        } else if (msg.type === 'unlockPro') {
-          const targetUrl = msg.tier === 'team' ? curState.polarTeamCheckoutUrl : curState.polarCheckoutUrl;
-          vscode.env.openExternal(vscode.Uri.parse(targetUrl));
-        } else if (msg.type === 'activateLicense') {
-          await activateLicenseFlow(context);
-        } else if (msg.type === 'manageLicense') {
-          await manageLicenseFlow(context);
-        } else if (msg.type === 'exportReport') {
-          await exportReportFlow(context, msg.format);
-        }
-      });
-
-      panel.onDidDispose(() => {
-        if (activeSession && activeSession.reviewKey === reviewKey) {
-          activeSession = null;
-        }
-      });
+      if (!picked) return;
+      await openDiffWorkbench(context, picked[0], picked[1], 'EvalDiff');
     } catch (err) {
       vscode.window.showErrorMessage(`EvalDiff Error: ${err.message}`);
+    }
+  });
+
+  const sampleDemoCmd = vscode.commands.registerCommand('evaldiff.openSampleDemo', async () => {
+    try {
+      const demoBase = path.join(context.extensionPath, 'samples', 'demo_65_baseline.jsonl');
+      const demoCand = path.join(context.extensionPath, 'samples', 'demo_65_candidate.jsonl');
+      if (!fs.existsSync(demoBase) || !fs.existsSync(demoCand)) {
+        vscode.window.showErrorMessage('EvalDiff sample demo files not found in extension package.');
+        return;
+      }
+      await openDiffWorkbench(context, demoBase, demoCand, 'EvalDiff Demo');
+    } catch (err) {
+      vscode.window.showErrorMessage(`EvalDiff Demo Error: ${err.message}`);
     }
   });
 
@@ -739,9 +961,7 @@ function activate(context) {
           title: 'Select Eval JSONL File (Read-Only)',
           filters: { 'JSONL Files': ['jsonl', 'ndjson'] }
         });
-        if (!picked || picked.length === 0) {
-          return;
-        }
+        if (!picked || picked.length === 0) return;
         targetPath = picked[0].fsPath;
       }
 
@@ -762,9 +982,7 @@ function activate(context) {
       panel.webview.html = buildSingleInspectorHtml(parsed);
 
       panel.webview.onDidReceiveMessage((msg) => {
-        if (msg.type !== 'singlePage' || !recordsRef) {
-          return;
-        }
+        if (msg.type !== 'singlePage' || !recordsRef) return;
         const totalPages = Math.max(1, Math.ceil(recordsRef.length / state.pageSize));
         const page = Math.max(1, Math.min(totalPages, Number(msg.page) || 1));
         const start = (page - 1) * state.pageSize;
@@ -787,6 +1005,9 @@ function activate(context) {
   const exportCmd = vscode.commands.registerCommand('evaldiff.exportHtmlReport', () =>
     exportReportFlow(context, 'html')
   );
+  const ciGateCmd = vscode.commands.registerCommand('evaldiff.runCiGate', () =>
+    runCiGateFlow(context)
+  );
   const activateCmd = vscode.commands.registerCommand('evaldiff.activateLicense', () =>
     activateLicenseFlow(context)
   );
@@ -794,7 +1015,15 @@ function activate(context) {
     manageLicenseFlow(context)
   );
 
-  context.subscriptions.push(compareCmd, inspectCmd, exportCmd, activateCmd, manageCmd);
+  context.subscriptions.push(
+    compareCmd,
+    sampleDemoCmd,
+    inspectCmd,
+    exportCmd,
+    ciGateCmd,
+    activateCmd,
+    manageCmd
+  );
 }
 
 function deactivate() {

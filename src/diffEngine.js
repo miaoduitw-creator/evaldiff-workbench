@@ -11,7 +11,7 @@ const DEFAULTS = Object.freeze({
   maxMalformedDetails: 100,
   scoreRegressionThreshold: 0.001,
   pageSize: 50,
-  freeDiffRowLimit: 100
+  freeDiffRowLimit: 50
 });
 
 function round(value, decimals = 4) {
@@ -449,6 +449,17 @@ async function compareEvalFiles(baselinePath, candidatePath, options = {}) {
   const totalAvailableCases = orderedIds.length;
   const freeTierCapped = Number.isFinite(maxCases) && totalAvailableCases > maxCases;
   const activeIds = freeTierCapped ? orderedIds.slice(0, maxCases) : orderedIds;
+  const hiddenIds = freeTierCapped ? orderedIds.slice(maxCases) : [];
+
+  let hiddenRegressionsCount = 0;
+  let hiddenImprovementsCount = 0;
+  for (const hid of hiddenIds) {
+    const hb = baseMap.get(hid) || null;
+    const hc = candMap.get(hid) || null;
+    const hStatus = classifyStatus(hb, hc, threshold).status;
+    if (hStatus === 'regression') hiddenRegressionsCount += 1;
+    else if (hStatus === 'improvement') hiddenImprovementsCount += 1;
+  }
 
   const cases = [];
   let matchedCases = 0;
@@ -552,6 +563,9 @@ async function compareEvalFiles(baselinePath, candidatePath, options = {}) {
     totalCases: cases.length,
     totalAvailableCases,
     hiddenCasesCount: Math.max(0, totalAvailableCases - cases.length),
+    hiddenRegressionsCount,
+    hiddenImprovementsCount,
+    totalRegressionsAll: regressions + hiddenRegressionsCount,
     freeTierCapped,
     matchedCases,
     scoredMatched,
@@ -701,6 +715,10 @@ function generateHtmlReport(diffResult, reviews = {}, options = {}) {
   const s = diffResult.summary;
   const generatedAt = options.generatedAt || new Date().toISOString();
   const title = options.title || `EvalDiff Regression Report — ${s.baselineFile} vs ${s.candidateFile}`;
+  const ciGate = options.ciGate || null;
+  const ciBannerHtml = ciGate
+    ? `<div class="ci-banner ${ciGate.passed ? 'ci-pass' : 'ci-fail'}"><strong>CI Regression Gate: ${escapeHtml(ciGate.status)}</strong> — ${escapeHtml(ciGate.summaryLabel)}</div>`
+    : '';
 
   const rowsHtml = diffResult.cases
     .map((c) => {
@@ -753,11 +771,15 @@ function generateHtmlReport(diffResult, reviews = {}, options = {}) {
     .rev-pass { color: #4ade80; }
     .rev-fail { color: #f87171; }
     .rev-unreviewed { color: #94a3b8; }
+    .ci-banner { padding: 10px 14px; border-radius: 8px; margin-bottom: 16px; font-size: 13px; }
+    .ci-pass { background: rgba(34,197,94,0.16); border: 1px solid #4ade80; color: #bbf7d0; }
+    .ci-fail { background: rgba(239,68,68,0.16); border: 1px solid #f87171; color: #fecaca; }
   </style>
 </head>
 <body>
   <h1>${escapeHtml(title)}</h1>
   <div class="meta">Generated locally by EvalDiff Workbench · ${escapeHtml(generatedAt)} · 100% Read-Only Local Analysis</div>
+  ${ciBannerHtml}
   <div class="kpi-grid">
     <div class="kpi"><div class="kpi-label">Total Cases</div><div class="kpi-val">${s.totalCases}</div></div>
     <div class="kpi"><div class="kpi-label">Regressions</div><div class="kpi-val neg">${s.regressions} (${round(s.regressionRate * 100, 1)}%)</div></div>
@@ -842,6 +864,79 @@ function generateCsvReport(diffResult, reviews = {}) {
   return lines.join('\n');
 }
 
+function evaluateCiGate(diffResult, thresholds = {}) {
+  const s = diffResult.summary;
+  const maxRegressions = Number.isFinite(Number(thresholds.maxRegressions))
+    ? Number(thresholds.maxRegressions)
+    : 0;
+  const maxScoreDrop = Number.isFinite(Number(thresholds.maxScoreDrop))
+    ? Number(thresholds.maxScoreDrop)
+    : 0.02;
+
+  const totalRegressions = s.totalRegressionsAll ?? s.regressions;
+  const failures = [];
+
+  if (totalRegressions > maxRegressions) {
+    failures.push(`Regressions (${totalRegressions}) exceeded max allowed (${maxRegressions})`);
+  }
+  if (s.avgScoreDelta !== null && s.avgScoreDelta < -maxScoreDrop) {
+    failures.push(`Avg score delta (${s.avgScoreDelta}) dropped beyond -${maxScoreDrop}`);
+  }
+
+  const passed = failures.length === 0;
+  return {
+    passed,
+    exitCode: passed ? 0 : 1,
+    status: passed ? 'PASS' : 'FAIL',
+    summaryLabel: passed
+      ? `PASS: ${totalRegressions} regressions <= ${maxRegressions}`
+      : `FAIL: ${failures.join('; ')}`,
+    thresholds: { maxRegressions, maxScoreDrop },
+    metrics: {
+      totalAvailableCases: s.totalAvailableCases,
+      regressions: totalRegressions,
+      improvements: s.improvements + (s.hiddenImprovementsCount || 0),
+      avgScoreDelta: s.avgScoreDelta,
+      avgLatencyDeltaMs: s.avgLatencyDeltaMs
+    },
+    failures
+  };
+}
+
+function generateCiGateWorkflowYaml(options = {}) {
+  const baseline = options.baselineFile || 'evals/baseline.jsonl';
+  const candidate = options.candidateFile || 'evals/candidate.jsonl';
+  const maxReg = options.maxRegressions ?? 0;
+  const maxDrop = options.maxScoreDrop ?? 0.02;
+  return [
+    'name: EvalDiff CI Regression Gate',
+    'on: [pull_request]',
+    'jobs:',
+    '  eval-regression-gate:',
+    '    runs-on: ubuntu-latest',
+    '    steps:',
+    '      - uses: actions/checkout@v4',
+    '      - uses: actions/setup-node@v4',
+    '        with:',
+    "          node-version: '22'",
+    '      - name: Run EvalDiff Regression Gate (Zero Dependencies)',
+    '        run: |',
+    `          node bin/evaldiff-gate.js "${baseline}" "${candidate}" \\`,
+    `            --max-regressions ${maxReg} \\`,
+    `            --max-score-drop ${maxDrop} \\`,
+    '            --json-out evaldiff-ci-gate.json \\',
+    '            --html-out evaldiff-audit.html',
+    '      - name: Upload Offline HTML Audit Report',
+    '        if: always()',
+    '        uses: actions/upload-artifact@v4',
+    '        with:',
+    '          name: evaldiff-audit-report',
+    '          path: |',
+    '            evaldiff-audit.html',
+    '            evaldiff-ci-gate.json'
+  ].join('\n');
+}
+
 function generateMarkdownPrBadge(diffResult) {
   const s = diffResult.summary;
   const regPct = round((s.regressionRate || 0) * 100, 1);
@@ -876,6 +971,8 @@ module.exports = {
   computeWordDiff,
   compareEvalFiles,
   queryDiffCases,
+  evaluateCiGate,
+  generateCiGateWorkflowYaml,
   generateHtmlReport,
   generateCsvReport,
   generateMarkdownPrBadge,
