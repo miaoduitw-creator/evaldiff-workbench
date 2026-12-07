@@ -83,7 +83,7 @@ function pickFirst(obj, keys) {
 }
 
 function extractScore(obj) {
-  const numericKeys = ['score', 'grade', 'eval_score', 'rating', 'accuracy', 'f1'];
+  const numericKeys = ['score', 'grade', 'eval_score', 'value', 'rating', 'accuracy', 'f1'];
   for (const key of numericKeys) {
     if (Object.prototype.hasOwnProperty.call(obj, key) && obj[key] !== undefined && obj[key] !== null && obj[key] !== '') {
       const n = Number(obj[key]);
@@ -96,6 +96,23 @@ function extractScore(obj) {
   for (const key of boolKeys) {
     if (Object.prototype.hasOwnProperty.call(obj, key) && typeof obj[key] === 'boolean') {
       return obj[key] ? 1 : 0;
+    }
+  }
+  // Support Langfuse exported `scores: [{ name, value }]` arrays
+  if (Array.isArray(obj.scores) && obj.scores.length > 0) {
+    const vals = [];
+    for (const s of obj.scores) {
+      if (s && typeof s === 'object') {
+        const v = s.value !== undefined ? s.value : s.score;
+        if (typeof v === 'number' && Number.isFinite(v)) {
+          vals.push(v);
+        } else if (typeof v === 'boolean') {
+          vals.push(v ? 1 : 0);
+        }
+      }
+    }
+    if (vals.length > 0) {
+      return round(vals.reduce((a, b) => a + b, 0) / vals.length, 4);
     }
   }
   return null;
@@ -119,12 +136,12 @@ function extractTokens(obj) {
     return direct;
   }
   if (obj.usage && typeof obj.usage === 'object') {
-    const usageTotal = extractNumber(obj.usage, ['total_tokens', 'totalTokens']);
+    const usageTotal = extractNumber(obj.usage, ['total_tokens', 'totalTokens', 'total']);
     if (usageTotal !== null) {
       return usageTotal;
     }
-    const p = extractNumber(obj.usage, ['prompt_tokens', 'input_tokens']);
-    const c = extractNumber(obj.usage, ['completion_tokens', 'output_tokens']);
+    const p = extractNumber(obj.usage, ['prompt_tokens', 'input_tokens', 'input']);
+    const c = extractNumber(obj.usage, ['completion_tokens', 'output_tokens', 'output']);
     if (p !== null || c !== null) {
       return (p || 0) + (c || 0);
     }
@@ -138,19 +155,35 @@ function extractTokens(obj) {
 }
 
 function normalizeRecord(raw, lineNumber, maxFieldChars = DEFAULTS.maxFieldChars) {
-  const rawId = pickFirst(raw, ['id', 'case_id', 'caseId', 'sample_id', 'example_id', 'index', 'idx']);
+  const rawId = pickFirst(raw, [
+    'id',
+    'case_id',
+    'caseId',
+    'sample_id',
+    'example_id',
+    'datasetItemId',
+    'dataset_item_id',
+    'itemId',
+    'item_id',
+    'traceId',
+    'trace_id',
+    'observationId',
+    'observation_id',
+    'index',
+    'idx'
+  ]);
   const id = rawId !== undefined && String(rawId).trim() !== '' ? String(rawId).trim() : `row-${lineNumber}`;
 
   const promptVal = pickFirst(raw, ['prompt', 'input', 'question', 'query', 'user_prompt', 'messages']);
   const outputVal = pickFirst(raw, ['output', 'response', 'completion', 'answer', 'prediction', 'actual']);
-  const expectedVal = pickFirst(raw, ['expected', 'reference', 'ground_truth', 'target', 'ideal']);
+  const expectedVal = pickFirst(raw, ['expected', 'expectedOutput', 'expected_output', 'reference', 'ground_truth', 'target', 'ideal']);
 
   const promptRes = stringifyField(promptVal, maxFieldChars);
   const outputRes = stringifyField(outputVal, maxFieldChars);
   const expectedRes = stringifyField(expectedVal, maxFieldChars);
 
   const score = extractScore(raw);
-  const latencyMs = extractNumber(raw, ['latency_ms', 'latencyMs', 'duration_ms', 'elapsed_ms', 'latency']);
+  const latencyMs = extractNumber(raw, ['latency_ms', 'latencyMs', 'duration_ms', 'durationMs', 'elapsed_ms', 'latency']);
   const tokens = extractTokens(raw);
   const model = pickFirst(raw, ['model', 'model_name', 'modelName']);
 
@@ -451,6 +484,13 @@ async function compareEvalFiles(baselinePath, candidatePath, options = {}) {
   const activeIds = freeTierCapped ? orderedIds.slice(0, maxCases) : orderedIds;
   const hiddenIds = freeTierCapped ? orderedIds.slice(maxCases) : [];
 
+  const missingCaseIds = [];
+  for (const oid of orderedIds) {
+    if (baseMap.has(oid) && !candMap.has(oid)) {
+      missingCaseIds.push(oid);
+    }
+  }
+
   let hiddenRegressionsCount = 0;
   let hiddenImprovementsCount = 0;
   for (const hid of hiddenIds) {
@@ -571,6 +611,8 @@ async function compareEvalFiles(baselinePath, candidatePath, options = {}) {
     scoredMatched,
     addedCases,
     removedCases,
+    removedCount: missingCaseIds.length,
+    missingCaseIds,
     improvements,
     regressions,
     unchanged,
@@ -864,6 +906,18 @@ function generateCsvReport(diffResult, reviews = {}) {
   return lines.join('\n');
 }
 
+function formatMissingIdsPreview(missingCaseIds, limit = 20) {
+  const list = Array.isArray(missingCaseIds) ? missingCaseIds : [];
+  if (list.length === 0) {
+    return '';
+  }
+  const shown = list.slice(0, limit).join(', ');
+  const rest = list.length - limit;
+  return rest > 0
+    ? `Missing case IDs (${list.length}): ${shown} ... and ${rest} more`
+    : `Missing case IDs (${list.length}): ${shown}`;
+}
+
 function evaluateCiGate(diffResult, thresholds = {}) {
   const s = diffResult.summary;
   const maxRegressions = Number.isFinite(Number(thresholds.maxRegressions))
@@ -872,15 +926,31 @@ function evaluateCiGate(diffResult, thresholds = {}) {
   const maxScoreDrop = Number.isFinite(Number(thresholds.maxScoreDrop))
     ? Number(thresholds.maxScoreDrop)
     : 0.02;
+  const hasMaxRemoved =
+    thresholds.maxRemoved !== undefined &&
+    thresholds.maxRemoved !== null &&
+    thresholds.maxRemoved !== '' &&
+    Number.isFinite(Number(thresholds.maxRemoved));
+  const maxRemoved = hasMaxRemoved ? Number(thresholds.maxRemoved) : null;
 
   const totalRegressions = s.totalRegressionsAll ?? s.regressions;
+  const missingCaseIds = Array.isArray(s.missingCaseIds) ? s.missingCaseIds : [];
+  const removedCount = Number.isFinite(s.removedCount) ? s.removedCount : missingCaseIds.length;
   const failures = [];
+  const warnings = [];
 
   if (totalRegressions > maxRegressions) {
     failures.push(`Regressions (${totalRegressions}) exceeded max allowed (${maxRegressions})`);
   }
   if (s.avgScoreDelta !== null && s.avgScoreDelta < -maxScoreDrop) {
     failures.push(`Avg score delta (${s.avgScoreDelta}) dropped beyond -${maxScoreDrop}`);
+  }
+  if (maxRemoved !== null && removedCount > maxRemoved) {
+    failures.push(`removed cases (${removedCount}) exceeded --max-removed (${maxRemoved})`);
+  } else if (maxRemoved === null && removedCount > 0) {
+    warnings.push(
+      `${removedCount} baseline case(s) missing from candidate — pass --max-removed 0 to fail CI on truncated exports`
+    );
   }
 
   const passed = failures.length === 0;
@@ -891,15 +961,22 @@ function evaluateCiGate(diffResult, thresholds = {}) {
     summaryLabel: passed
       ? `PASS: ${totalRegressions} regressions <= ${maxRegressions}`
       : `FAIL: ${failures.join('; ')}`,
-    thresholds: { maxRegressions, maxScoreDrop },
+    removedCount,
+    missingCaseIds,
+    missingCaseIdsPreview: formatMissingIdsPreview(missingCaseIds, 20),
+    thresholds: { maxRegressions, maxScoreDrop, maxRemoved },
     metrics: {
       totalAvailableCases: s.totalAvailableCases,
+      matchedCases: s.matchedCases,
       regressions: totalRegressions,
       improvements: s.improvements + (s.hiddenImprovementsCount || 0),
+      removedCount,
+      missingCaseIds,
       avgScoreDelta: s.avgScoreDelta,
       avgLatencyDeltaMs: s.avgLatencyDeltaMs
     },
-    failures
+    failures,
+    warnings
   };
 }
 
@@ -908,6 +985,7 @@ function generateCiGateWorkflowYaml(options = {}) {
   const candidate = options.candidateFile || 'evals/candidate.jsonl';
   const maxReg = options.maxRegressions ?? 0;
   const maxDrop = options.maxScoreDrop ?? 0.02;
+  const maxRem = options.maxRemoved ?? 0;
   return [
     'name: EvalDiff CI Regression Gate',
     'on: [pull_request]',
@@ -924,6 +1002,7 @@ function generateCiGateWorkflowYaml(options = {}) {
     `          node bin/evaldiff-gate.js "${baseline}" "${candidate}" \\`,
     `            --max-regressions ${maxReg} \\`,
     `            --max-score-drop ${maxDrop} \\`,
+    `            --max-removed ${maxRem} \\`,
     '            --json-out evaldiff-ci-gate.json \\',
     '            --html-out evaldiff-audit.html',
     '      - name: Upload Offline HTML Audit Report',
@@ -971,6 +1050,7 @@ module.exports = {
   computeWordDiff,
   compareEvalFiles,
   queryDiffCases,
+  formatMissingIdsPreview,
   evaluateCiGate,
   generateCiGateWorkflowYaml,
   generateHtmlReport,

@@ -326,21 +326,180 @@ test('6. Zero-dependency CI Regression Gate CLI & GitHub Actions YAML generator'
     assert.equal(gateReport.status, 'FAIL');
     assert.ok(fs.readFileSync(htmlOut, 'utf8').includes('CI Regression Gate: FAIL'));
 
-    // Expect exit code 0 when thresholds are generous
+    // Expect exit code 0 when thresholds are generous (--json mode)
     const passStdout = execFileSync(process.execPath, [
       gateCli,
       demoBase,
       demoCand,
       '--max-regressions', '20',
-      '--max-score-drop', '0.5'
+      '--max-score-drop', '0.5',
+      '--json'
     ], { encoding: 'utf8' });
     const passReport = JSON.parse(passStdout);
     assert.equal(passReport.passed, true);
     assert.equal(passReport.exitCode, 0);
 
-    const yaml = generateCiGateWorkflowYaml({ maxRegressions: 0, maxScoreDrop: 0.02 });
+    const yaml = generateCiGateWorkflowYaml({ maxRegressions: 0, maxScoreDrop: 0.02, maxRemoved: 0 });
     assert.ok(yaml.includes('node bin/evaldiff-gate.js'));
     assert.ok(yaml.includes('--max-regressions 0'));
+    assert.ok(yaml.includes('--max-removed 0'));
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test('7. v0.3.1 Amit scenario: --max-removed 0 catches truncated export (exit 1) & prints missing case IDs', async () => {
+  const gateCli = path.join(__dirname, 'bin', 'evaldiff-gate.js');
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'evaldiff_amit_'));
+  const baseFile = path.join(tmpDir, 'baseline.jsonl');
+  const candFile = path.join(tmpDir, 'candidate.jsonl');
+
+  try {
+    // Reproduce Amit Timalsina's exact test: 2 baseline rows (score=1), 1 deleted in candidate
+    fs.writeFileSync(
+      baseFile,
+      [
+        JSON.stringify({ id: 'clip-001', prompt: 'Summarize clip 1', output: 'Summary 1', score: 1, latency_ms: 320 }),
+        JSON.stringify({ id: 'clip-002', prompt: 'Summarize clip 2', output: 'Summary 2', score: 1, latency_ms: 340 })
+      ].join('\n') + '\n',
+      'utf8'
+    );
+    fs.writeFileSync(
+      candFile,
+      JSON.stringify({ id: 'clip-001', prompt: 'Summarize clip 1', output: 'Summary 1', score: 1, latency_ms: 320 }) + '\n',
+      'utf8'
+    );
+
+    // 7a. With --max-removed 0 -> MUST exit 1 and print Missing case IDs (1): clip-002
+    let failExit = 0;
+    let failStdout = '';
+    try {
+      execFileSync(process.execPath, [gateCli, baseFile, candFile, '--max-removed', '0'], {
+        encoding: 'utf8',
+        stdio: 'pipe'
+      });
+    } catch (err) {
+      failExit = err.status;
+      failStdout = err.stdout || '';
+    }
+    assert.equal(failExit, 1);
+    assert.ok(failStdout.includes('EvalDiff CI Regression Gate [FAIL]'));
+    assert.ok(failStdout.includes('Missing case IDs (1): clip-002'));
+    assert.ok(failStdout.includes('FAIL: removed cases (1) exceeded --max-removed (0)'));
+
+    // 7b. With --max-removed 0 --json -> exit 1 with full removedCount & missingCaseIds
+    let jsonExit = 0;
+    let jsonStdout = '';
+    try {
+      execFileSync(process.execPath, [gateCli, baseFile, candFile, '--max-removed', '0', '--json'], {
+        encoding: 'utf8',
+        stdio: 'pipe'
+      });
+    } catch (err) {
+      jsonExit = err.status;
+      jsonStdout = err.stdout || '';
+    }
+    assert.equal(jsonExit, 1);
+    const parsedJson = JSON.parse(jsonStdout);
+    assert.equal(parsedJson.passed, false);
+    assert.equal(parsedJson.removedCount, 1);
+    assert.deepEqual(parsedJson.missingCaseIds, ['clip-002']);
+
+    // 7c. Without --max-removed -> backward compatible exit 0, still warns + lists Missing case IDs + hints --max-removed 0
+    const warnStdout = execFileSync(process.execPath, [gateCli, baseFile, candFile], {
+      encoding: 'utf8'
+    });
+    assert.ok(warnStdout.includes('EvalDiff CI Regression Gate [PASS]'));
+    assert.ok(warnStdout.includes('Missing case IDs (1): clip-002'));
+    assert.ok(warnStdout.includes('--max-removed 0'));
+
+    // 7d. >20 missing case IDs truncates cleanly in human output ("... and 5 more") while full array stays in --json
+    const manyBase = path.join(tmpDir, 'many_base.jsonl');
+    const manyCand = path.join(tmpDir, 'many_cand.jsonl');
+    const manyRows = [];
+    for (let i = 1; i <= 26; i += 1) {
+      manyRows.push(JSON.stringify({ id: `item-${String(i).padStart(2, '0')}`, prompt: 'p', output: 'o', score: 1 }));
+    }
+    fs.writeFileSync(manyBase, manyRows.join('\n') + '\n', 'utf8');
+    fs.writeFileSync(manyCand, manyRows[0] + '\n', 'utf8');
+    let manyOut = '';
+    try {
+      execFileSync(process.execPath, [gateCli, manyBase, manyCand, '--max-removed', '0'], {
+        encoding: 'utf8',
+        stdio: 'pipe'
+      });
+    } catch (err) {
+      manyOut = err.stdout || '';
+    }
+    assert.ok(manyOut.includes('Missing case IDs (25):'));
+    assert.ok(manyOut.includes('... and 5 more'));
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test('8. v0.3.1 Langfuse JSONL export field auto-detection (datasetItemId/traceId/value/durationMs/scores[])', async () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'evaldiff_langfuse_'));
+  const baseFile = path.join(tmpDir, 'lf_base.jsonl');
+  const candFile = path.join(tmpDir, 'lf_cand.jsonl');
+
+  try {
+    fs.writeFileSync(
+      baseFile,
+      [
+        JSON.stringify({
+          datasetItemId: 'lf-item-001',
+          input: 'What is the refund window?',
+          output: '30 days.',
+          expectedOutput: '30 days',
+          value: 1.0,
+          durationMs: 420,
+          usage: { input: 30, output: 12, total: 42 }
+        }),
+        JSON.stringify({
+          traceId: 'lf-trace-002',
+          input: 'Translate hello to Spanish',
+          output: 'Hola',
+          scores: [{ name: 'accuracy', value: 1.0 }],
+          latency: 280
+        })
+      ].join('\n') + '\n',
+      'utf8'
+    );
+    fs.writeFileSync(
+      candFile,
+      [
+        JSON.stringify({
+          datasetItemId: 'lf-item-001',
+          input: 'What is the refund window?',
+          output: '7 days.',
+          value: 0.25,
+          durationMs: 510,
+          usage: { input: 30, output: 15, total: 45 }
+        })
+      ].join('\n') + '\n',
+      'utf8'
+    );
+
+    const diff = await compareEvalFiles(baseFile, candFile);
+    assert.equal(diff.summary.matchedCases, 1);
+    assert.equal(diff.summary.regressions, 1);
+    assert.equal(diff.summary.removedCount, 1);
+    assert.deepEqual(diff.summary.missingCaseIds, ['lf-trace-002']);
+
+    const c1 = diff.cases.find((c) => c.id === 'lf-item-001');
+    assert.ok(c1);
+    assert.equal(c1.baselineScore, 1);
+    assert.equal(c1.candidateScore, 0.25);
+    assert.equal(c1.scoreDelta, -0.75);
+    assert.equal(c1.latencyDeltaMs, 90);
+    assert.equal(c1.tokenDelta, 3);
+    assert.equal(c1.expected, '30 days');
+
+    const c2 = diff.cases.find((c) => c.id === 'lf-trace-002');
+    assert.ok(c2);
+    assert.equal(c2.status, 'removed');
+    assert.equal(c2.baselineScore, 1);
   } finally {
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }

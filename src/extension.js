@@ -43,6 +43,7 @@ function getRuntimeState(context) {
     freeDiffRowLimit: Math.min(50, cfg.get('freeDiffRowLimit', DEFAULTS.freeDiffRowLimit)),
     ciGateMaxRegressions: cfg.get('ciGateMaxRegressions', 0),
     ciGateMaxScoreDrop: cfg.get('ciGateMaxScoreDrop', 0.02),
+    ciGateMaxRemoved: cfg.get('ciGateMaxRemoved', 0),
     polarCheckoutUrl: cfg.get('polarCheckoutUrl', POLAR_SOLO_CHECKOUT) || POLAR_SOLO_CHECKOUT,
     polarTeamCheckoutUrl: cfg.get('polarTeamCheckoutUrl', POLAR_TEAM_CHECKOUT) || POLAR_TEAM_CHECKOUT,
     isPro: license.isPro,
@@ -106,7 +107,8 @@ async function reloadActiveDiffSession(context) {
   activeSession.diffResult = diffResult;
   activeSession.ciGate = evaluateCiGate(diffResult, {
     maxRegressions: state.ciGateMaxRegressions,
-    maxScoreDrop: state.ciGateMaxScoreDrop
+    maxScoreDrop: state.ciGateMaxScoreDrop,
+    maxRemoved: state.ciGateMaxRemoved >= 0 ? state.ciGateMaxRemoved : null
   });
   activeSession.panel.webview.html = buildDiffWebviewHtml(state.isPro, state.tier);
 }
@@ -304,20 +306,24 @@ async function runCiGateFlow(context) {
     candidatePath = picked[1];
   }
 
+  const maxRemovedVal = state.ciGateMaxRemoved >= 0 ? state.ciGateMaxRemoved : null;
   const gate = evaluateCiGate(diffResult, {
     maxRegressions: state.ciGateMaxRegressions,
-    maxScoreDrop: state.ciGateMaxScoreDrop
+    maxScoreDrop: state.ciGateMaxScoreDrop,
+    maxRemoved: maxRemovedVal
   });
 
   const yamlSnippet = generateCiGateWorkflowYaml({
     baselineFile: diffResult.summary.baselineFile,
     candidateFile: diffResult.summary.candidateFile,
     maxRegressions: state.ciGateMaxRegressions,
-    maxScoreDrop: state.ciGateMaxScoreDrop
+    maxScoreDrop: state.ciGateMaxScoreDrop,
+    maxRemoved: maxRemovedVal !== null ? maxRemovedVal : 0
   });
 
+  const missingInfo = gate.removedCount > 0 ? ` · ${gate.missingCaseIdsPreview}` : '';
   const choice = await vscode.window.showInformationMessage(
-    `CI Regression Gate [${gate.status}] — ${gate.summaryLabel} (Exit Code: ${gate.exitCode})`,
+    `CI Regression Gate [${gate.status}] — ${gate.summaryLabel}${missingInfo} (Exit Code: ${gate.exitCode})`,
     'Copy GitHub Actions YAML',
     'Save Gate JSON Report',
     'Copy JSON Summary'
@@ -365,7 +371,8 @@ async function openDiffWorkbench(context, baselinePath, candidatePath, titlePref
 
   const ciGate = evaluateCiGate(diffResult, {
     maxRegressions: state.ciGateMaxRegressions,
-    maxScoreDrop: state.ciGateMaxScoreDrop
+    maxScoreDrop: state.ciGateMaxScoreDrop,
+    maxRemoved: state.ciGateMaxRemoved >= 0 ? state.ciGateMaxRemoved : null
   });
 
   const panel = vscode.window.createWebviewPanel(

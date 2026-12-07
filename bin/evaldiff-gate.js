@@ -6,6 +6,7 @@ const path = require('path');
 const {
   compareEvalFiles,
   evaluateCiGate,
+  formatMissingIdsPreview,
   generateHtmlReport
 } = require('../src/diffEngine');
 
@@ -15,6 +16,8 @@ function parseArgs(argv) {
     candidate: null,
     maxRegressions: 0,
     maxScoreDrop: 0.02,
+    maxRemoved: null,
+    json: false,
     jsonOut: null,
     htmlOut: null,
     help: false
@@ -24,10 +27,14 @@ function parseArgs(argv) {
     const token = argv[i];
     if (token === '--help' || token === '-h') {
       args.help = true;
+    } else if (token === '--json') {
+      args.json = true;
     } else if (token === '--max-regressions' && argv[i + 1] !== undefined) {
       args.maxRegressions = Number(argv[++i]);
     } else if (token === '--max-score-drop' && argv[i + 1] !== undefined) {
       args.maxScoreDrop = Number(argv[++i]);
+    } else if (token === '--max-removed' && argv[i + 1] !== undefined) {
+      args.maxRemoved = Number(argv[++i]);
     } else if (token === '--json-out' && argv[i + 1] !== undefined) {
       args.jsonOut = argv[++i];
     } else if (token === '--html-out' && argv[i + 1] !== undefined) {
@@ -41,12 +48,40 @@ function parseArgs(argv) {
   return args;
 }
 
+function formatHumanReport(diffResult, gate) {
+  const s = diffResult.summary;
+  const lines = [
+    `EvalDiff CI Regression Gate [${gate.status}]`,
+    `Files: ${s.baselineFile} -> ${s.candidateFile}`,
+    `Cases: ${s.totalAvailableCases} total | ${s.matchedCases} matched | ${gate.metrics.regressions} regressions | ${gate.metrics.improvements} improvements | ${gate.removedCount} removed`,
+    `Avg Score Delta: ${s.avgScoreDelta !== null ? (s.avgScoreDelta > 0 ? '+' : '') + s.avgScoreDelta : 'N/A'} | Avg Latency Delta: ${s.avgLatencyDeltaMs !== null ? (s.avgLatencyDeltaMs > 0 ? '+' : '') + s.avgLatencyDeltaMs + 'ms' : 'N/A'}`
+  ];
+
+  if (gate.removedCount > 0) {
+    lines.push(formatMissingIdsPreview(gate.missingCaseIds, 20));
+  }
+
+  for (const w of gate.warnings || []) {
+    lines.push(`WARN: ${w}`);
+  }
+
+  if (!gate.passed) {
+    for (const f of gate.failures) {
+      lines.push(`FAIL: ${f}`);
+    }
+  } else {
+    lines.push(gate.summaryLabel);
+  }
+
+  return lines.join('\n');
+}
+
 async function main() {
   const opts = parseArgs(process.argv.slice(2));
   if (opts.help || !opts.baseline || !opts.candidate) {
     console.log(
       [
-        'EvalDiff CI Regression Gate (Zero Dependencies · 100% Local)',
+        'EvalDiff CI Regression Gate v0.3.1 (Zero Dependencies · 100% Local)',
         '',
         'Usage:',
         '  node bin/evaldiff-gate.js <baseline.jsonl> <candidate.jsonl> [options]',
@@ -54,6 +89,8 @@ async function main() {
         'Options:',
         '  --max-regressions <n>    Max allowed regressions before exit 1 (default: 0)',
         '  --max-score-drop <num>   Max allowed negative avg score delta (default: 0.02)',
+        '  --max-removed <n>        Max allowed missing baseline cases (e.g. --max-removed 0)',
+        '  --json                   Print machine-readable JSON (includes removedCount & missingCaseIds)',
         '  --json-out <file>        Write standardized JSON gate report',
         '  --html-out <file>        Write standalone offline HTML audit report',
         '  -h, --help               Show this help'
@@ -70,7 +107,8 @@ async function main() {
 
   const gate = evaluateCiGate(diffResult, {
     maxRegressions: opts.maxRegressions,
-    maxScoreDrop: opts.maxScoreDrop
+    maxScoreDrop: opts.maxScoreDrop,
+    maxRemoved: opts.maxRemoved
   });
 
   if (opts.jsonOut) {
@@ -81,7 +119,12 @@ async function main() {
     fs.writeFileSync(path.resolve(opts.htmlOut), html, 'utf8');
   }
 
-  console.log(JSON.stringify(gate, null, 2));
+  if (opts.json) {
+    console.log(JSON.stringify(gate, null, 2));
+  } else {
+    console.log(formatHumanReport(diffResult, gate));
+  }
+
   process.exit(gate.passed ? 0 : 1);
 }
 
@@ -92,4 +135,4 @@ if (require.main === module) {
   });
 }
 
-module.exports = { parseArgs };
+module.exports = { parseArgs, formatHumanReport };

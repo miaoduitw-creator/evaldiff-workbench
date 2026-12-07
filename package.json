@@ -2,7 +2,7 @@
   "name": "evaldiff-workbench",
   "displayName": "EvalDiff — JSONL, Promptfoo & LLM Eval Diff",
   "description": "100% local, strictly read-only streaming JSONL diff & regression workbench for LLM evals. Works natively in Cursor, Windsurf, Kiro, Trae, Antigravity, VSCodium & VS Code. Spot score regressions, latency/token deltas, and run CI gates without OOM crashes.",
-  "version": "0.3.0",
+  "version": "0.3.1",
   "publisher": "miaodui",
   "icon": "icon.png",
   "license": "MIT",
@@ -33,6 +33,7 @@
     "deepeval",
     "inspect-ai",
     "openai-evals",
+    "langfuse",
     "diff",
     "offline",
     "regression",
@@ -145,6 +146,12 @@
           "default": 0.02,
           "minimum": 0,
           "description": "Maximum allowed negative average score delta (e.g. 0.02 means avgScoreDelta < -0.02 fails CI gate)."
+        },
+        "evaldiff.ciGateMaxRemoved": {
+          "type": "integer",
+          "default": 0,
+          "minimum": -1,
+          "description": "Maximum allowed missing/removed baseline cases before CI Regression Gate fails (-1 disables check)."
         },
         "evaldiff.polarCheckoutUrl": {
           "type": "string",

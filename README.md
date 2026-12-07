@@ -17,7 +17,7 @@
 
 With **OpenAI Hosted Evals sunset on November 30, 2026**, teams running Promptfoo, Inspect AI, DeepEval, `lm-evaluation-harness`, or custom Python harnesses need a fast, zero-cloud way to compare baseline vs. candidate `.jsonl` runs without uploading sensitive prompts to another SaaS dashboard.
 
-**EvalDiff (`v0.3.0`)** runs **100% locally** inside your editor, streams 50MB–200MB `.jsonl` files safely without OOM crashes, and exports standalone offline HTML audit reports + zero-dependency CI Regression Gates.
+**EvalDiff (`v0.3.1`)** runs **100% locally** inside your editor, auto-detects OpenAI Evals, Promptfoo, **Langfuse**, Inspect AI, DeepEval, and `lm-evaluation-harness` JSONL exports, streams 50MB–200MB files safely without OOM crashes, and ships a zero-dependency CI Regression Gate (`--max-removed 0` included).
 
 ![EvalDiff Offline HTML Regression Audit Report](media/evaldiff-html-report.png)
 
@@ -72,18 +72,30 @@ Or right-click any two `.jsonl` files in Explorer → **`EvalDiff: Compare Two E
 
 ---
 
-## Zero-Dependency CI Regression Gate
+## Zero-Dependency CI Regression Gate (With `--max-removed` Truncation Guard)
 
-Enforce regression thresholds directly in GitHub Actions or GitLab CI with zero `npm install`:
+Enforce regression, score-drop, and **missing/truncated case** thresholds directly in GitHub Actions or GitLab CI with zero `npm install`:
 
 ```bash
 node bin/evaldiff-gate.js baseline.jsonl candidate.jsonl \
   --max-regressions 0 \
   --max-score-drop 0.02 \
+  --max-removed 0 \
   --html-out evaldiff-audit.html
 ```
 
-Or run **`EvalDiff: Run CI Regression Gate & Copy GitHub Action`** inside your editor to copy a ready-to-commit workflow YAML.
+Example terminal output when a candidate export silently drops a baseline case:
+
+```text
+EvalDiff CI Regression Gate [FAIL]
+Files: baseline.jsonl -> candidate.jsonl
+Cases: 2 total | 1 matched | 0 regressions | 0 improvements | 1 removed
+Avg Score Delta: 0 | Avg Latency Delta: 0ms
+Missing case IDs (1): clip-002
+FAIL: removed cases (1) exceeded --max-removed (0)
+```
+
+Pass `--json` for machine-readable output containing full `removedCount` and `missingCaseIds` arrays, or run **`EvalDiff: Run CI Regression Gate & Copy GitHub Action`** inside your editor to copy a ready-to-commit workflow YAML.
 
 ---
 
