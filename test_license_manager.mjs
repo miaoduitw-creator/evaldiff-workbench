@@ -15,15 +15,18 @@ const {
   POLAR_TEAM_CHECKOUT,
   POLAR_ACTIVATE_URL,
   POLAR_VALIDATE_URL,
+  POLAR_API_VERSION,
   LICENSE_STATE_KEY,
   getCachedLicenseStatus,
   activateLicenseKey,
   validateLicenseKey,
   deactivateLocalLicense,
-  maskLicenseKey
+  maskLicenseKey,
+  isCliProLicensed
 } = require('./src/licenseManager.js');
 const {
   DEFAULTS,
+  CLI_HTML_PREVIEW_UPGRADE_NOTICE,
   compareEvalFiles,
   evaluateCiGate,
   generateCiGateWorkflowYaml,
@@ -90,6 +93,8 @@ test('1. Valid Solo Pro activation sends exact Polar org payload and caches in g
   assert.equal(res.ok, true);
   assert.equal(mockFetch.calls.length, 1);
   assert.equal(mockFetch.calls[0].url, POLAR_ACTIVATE_URL);
+  assert.equal(mockFetch.calls[0].init.headers['Polar-Version'], '2026-10');
+  assert.equal(POLAR_API_VERSION, '2026-10');
   assert.deepEqual(mockFetch.calls[0].body, {
     key: 'EVD-SOLO-ABCD-1234',
     organization_id: POLAR_ORG_ID,
@@ -250,6 +255,7 @@ test('4. Offline cache expiration, explicit online re-validation & local deactiv
   });
   assert.equal(valRes.ok, true);
   assert.equal(mockValidate.calls[0].url, POLAR_VALIDATE_URL);
+  assert.equal(mockValidate.calls[0].init.headers['Polar-Version'], '2026-10');
   assert.equal(mockValidate.calls[0].body.activation_id, 'act_cache_1');
   assert.equal(getCachedLicenseStatus(storage, Date.parse('2026-12-02T00:00:00.000Z')).isPro, true);
 
@@ -277,6 +283,10 @@ test('5. v0.3.0 Free 50-row cutpoint accurately reports hidden regressions vs Pr
   const badge = generateMarkdownPrBadge(freeDiff);
   assert.ok(badge.includes('EvalDiff Local Regression Check'));
   assert.ok(badge.includes('50 of 65 cases'));
+  assert.ok(
+    badge.includes('_Diffed 100% locally with [EvalDiff](https://evaldiff.miaodui.workers.dev/) (zero prompt uploads)_'),
+    'PR comment micro-signature must be included'
+  );
 
   // Pro mode: all 65 rows + CI Gate banner in HTML report
   const proDiff = await compareEvalFiles(demoBase, demoCand, { maxCases: Infinity });
@@ -500,6 +510,57 @@ test('8. v0.3.1 Langfuse JSONL export field auto-detection (datasetItemId/traceI
     assert.ok(c2);
     assert.equal(c2.status, 'removed');
     assert.equal(c2.baselineScore, 1);
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test('9. v0.4.0 CLI --html-report generates 10-case Free preview vs unlimited interactive Pro HTML audit report', async () => {
+  const demoBase = path.join(__dirname, 'samples', 'demo_65_baseline.jsonl');
+  const demoCand = path.join(__dirname, 'samples', 'demo_65_candidate.jsonl');
+  const gateCli = path.join(__dirname, 'bin', 'evaldiff-gate.js');
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'evaldiff_html_tier_'));
+  const freeHtmlPath = path.join(tmpDir, 'free-preview.html');
+  const proHtmlPath = path.join(tmpDir, 'pro-full.html');
+
+  try {
+    assert.equal(isCliProLicensed({}, { cacheFilePath: path.join(tmpDir, 'none.json') }).isPro, false);
+    assert.equal(isCliProLicensed({ EVALDIFF_LICENSE_KEY: 'EVD-SOLO-AB12-CD34' }).isPro, true);
+    assert.equal(isCliProLicensed({ EVALDIFF_LICENSE_KEY: 'EVD-TEAM-9999-ZZZZ' }).tier, 'Team Pro');
+
+    // 9a. Free mode (--html-report without EVALDIFF_LICENSE_KEY) -> 10-case preview + Founding 20 $19 notice
+    const freeEnv = { ...process.env };
+    delete freeEnv.EVALDIFF_LICENSE_KEY;
+    const freeOut = execFileSync(
+      process.execPath,
+      [gateCli, demoBase, demoCand, '--max-regressions', '20', '--max-score-drop', '0.5', '--html-report', freeHtmlPath],
+      { encoding: 'utf8', env: freeEnv }
+    );
+    assert.ok(freeOut.includes(CLI_HTML_PREVIEW_UPGRADE_NOTICE));
+    assert.ok(freeOut.includes('$19 one-time, was $29'));
+
+    const freeHtml = fs.readFileSync(freeHtmlPath, 'utf8');
+    const freeRowCount = (freeHtml.match(/class="eval-row /g) || []).length;
+    assert.equal(freeRowCount, 10, `Free HTML preview should have exactly 10 rows, got ${freeRowCount}`);
+    assert.ok(freeHtml.includes('Free CI Preview (10 of 65 cases shown'));
+    assert.ok(freeHtml.includes('Founding 20 Early Adopter: $19 one-time, was $29'));
+
+    // 9b. Pro mode (--html-report with EVALDIFF_LICENSE_KEY) -> all 65 rows + interactive controls + no preview cap banner
+    const proEnv = { ...process.env, EVALDIFF_LICENSE_KEY: 'EVD-SOLO-AB12-CD34' };
+    const proOut = execFileSync(
+      process.execPath,
+      [gateCli, demoBase, demoCand, '--max-regressions', '20', '--max-score-drop', '0.5', '--html-report', proHtmlPath],
+      { encoding: 'utf8', env: proEnv }
+    );
+    assert.ok(proOut.includes('HTML Audit Report (Solo Pro, 65 cases)'));
+    assert.ok(!proOut.includes('Preview limited to 10 cases'));
+
+    const proHtml = fs.readFileSync(proHtmlPath, 'utf8');
+    const proRowCount = (proHtml.match(/class="eval-row /g) || []).length;
+    assert.equal(proRowCount, 65, `Pro HTML report should include all 65 rows, got ${proRowCount}`);
+    assert.ok(!proHtml.includes('Free CI Preview'));
+    assert.ok(proHtml.includes('id="reportSearch"'));
+    assert.ok(proHtml.includes('demo-065'));
   } finally {
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }

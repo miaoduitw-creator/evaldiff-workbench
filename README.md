@@ -17,7 +17,7 @@
 
 With **OpenAI Hosted Evals sunset on November 30, 2026**, teams running Promptfoo, Inspect AI, DeepEval, `lm-evaluation-harness`, or custom Python harnesses need a fast, zero-cloud way to compare baseline vs. candidate `.jsonl` runs without uploading sensitive prompts to another SaaS dashboard.
 
-**EvalDiff (`v0.3.1`)** runs **100% locally** inside your editor, auto-detects OpenAI Evals, Promptfoo, **Langfuse**, Inspect AI, DeepEval, and `lm-evaluation-harness` JSONL exports, streams 50MB–200MB files safely without OOM crashes, and ships a zero-dependency CI Regression Gate (`--max-removed 0` included).
+**EvalDiff (`v0.4.0`)** runs **100% locally** inside your editor, auto-detects OpenAI Evals, Promptfoo, **Langfuse**, Inspect AI, DeepEval, and `lm-evaluation-harness` JSONL exports, streams 50MB–200MB files safely without OOM crashes, and ships a zero-dependency CI Regression Gate (`--max-removed 0` + `--html-report` standalone interactive HTML reports).
 
 ![EvalDiff Offline HTML Regression Audit Report](media/evaldiff-html-report.png)
 
@@ -51,16 +51,16 @@ Or right-click any two `.jsonl` files in Explorer → **`EvalDiff: Compare Two E
 
 ## Free (MIT) vs. Pro (One-Time License — No Subscription)
 
-| Feature | Free (MIT Core) | Pro (`$29` One-Time Solo · `$99` Team 5-Seat) |
+| Feature | Free (MIT Core) | Pro (Founding 20: `$19` One-Time ~~`$29`~~ · `$99` Team 5-Seat) |
 |---|:---:|:---:|
 | Single-file `.jsonl` Read-Only Inspector | Unlimited | Unlimited |
 | Side-by-Side Diff (Baseline vs. Candidate) | Up to 50 rows + Hidden Regressions Count | **Unlimited Dataset** (200MB Anti-OOM Streaming) |
 | Regression Filter, Search, Pass/Fail & Copy PR Badge | Included | Included |
 | Malformed JSON Line Diagnostics | Included | Included |
-| **Offline HTML & CSV Regression Audit Report** | Live Blurred Preview | **Full Standalone Export** |
-| **Zero-Dependency CI Regression Gate CLI + GitHub Action** | Included | **Full Dataset + HTML Gate Output** |
+| **CLI `--html-report` & Offline HTML/CSV Audit Report** | 10-case Preview | **Full Unlimited Interactive HTML/CSV Export** |
+| **Zero-Dependency CI Regression Gate (`--max-removed 0`)** | Included | **Full Dataset + Unlimited HTML Artifact** |
 
-- **Unlock Solo Pro — `US$ 29` One-Time** (No Subscription · 1 Year Updates + Perpetual Fallback · 3 Devices):
+- **Founding 20 Early Adopter — Solo Pro `US$ 19` One-Time** (was ~~`$29`~~ · `$10` early-adopter discount auto-applied at checkout · reverts to `$29` after first 20 seats · No Subscription · 3 Devices):
   [Buy on Polar.sh](https://buy.polar.sh/polar_cl_KDDZ0gOu4Xi6FjVuTavYJZ7HgQAhRg9jvgQ0q0JuDOA)
 - **Unlock Team 5-Seat Pack — `US$ 99` One-Time** (15 Devices · Commercial VAT Invoice via Polar.sh MoR):
   [Buy on Polar.sh](https://buy.polar.sh/polar_cl_uUPsvBiUjHmivEgpWxkLxgcH95bSl0WfzXBtY2sIFCx)
@@ -72,16 +72,18 @@ Or right-click any two `.jsonl` files in Explorer → **`EvalDiff: Compare Two E
 
 ---
 
-## Zero-Dependency CI Regression Gate (With `--max-removed` Truncation Guard)
+## Zero-Dependency CI Regression Gate (`--max-removed 0` + `--html-report`)
 
-Enforce regression, score-drop, and **missing/truncated case** thresholds directly in GitHub Actions or GitLab CI with zero `npm install`:
+Enforce regression, score-drop, and **missing/truncated case** thresholds directly in GitHub Actions or GitLab CI with zero `npm install` — and output a standalone interactive HTML audit report your PM or Tech Lead can open straight from GitHub Actions Artifacts:
 
 ```bash
+# Free: generates a 10-case preview HTML report
+# Pro (set EVALDIFF_LICENSE_KEY): generates full unlimited interactive HTML audit report
 node bin/evaldiff-gate.js baseline.jsonl candidate.jsonl \
   --max-regressions 0 \
   --max-score-drop 0.02 \
   --max-removed 0 \
-  --html-out evaldiff-audit.html
+  --html-report evaldiff-audit.html
 ```
 
 Example terminal output when a candidate export silently drops a baseline case:

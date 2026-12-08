@@ -10,6 +10,7 @@ const POLAR_TEAM_CHECKOUT = 'https://buy.polar.sh/polar_cl_uUPsvBiUjHmivEgpWxkLx
 
 const POLAR_ACTIVATE_URL = 'https://api.polar.sh/v1/customer-portal/license-keys/activate';
 const POLAR_VALIDATE_URL = 'https://api.polar.sh/v1/customer-portal/license-keys/validate';
+const POLAR_API_VERSION = '2026-10';
 
 const TEAM_BENEFIT_IDS = Object.freeze(
   new Set([
@@ -145,7 +146,8 @@ async function activateLicenseKey(rawKey, options = {}) {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
-        Accept: 'application/json'
+        Accept: 'application/json',
+        'Polar-Version': POLAR_API_VERSION
       },
       body: JSON.stringify({
         key,
@@ -234,7 +236,8 @@ async function validateLicenseKey(storage, options = {}) {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
-        Accept: 'application/json'
+        Accept: 'application/json',
+        'Polar-Version': POLAR_API_VERSION
       },
       body: JSON.stringify({
         key: cached.key,
@@ -293,12 +296,50 @@ async function deactivateLocalLicense(storage) {
   return { ok: true };
 }
 
+/**
+ * Offline Pro license check for CLI (--html-report) via EVALDIFF_LICENSE_KEY
+ * or optional local cached license file (zero network calls in CI).
+ */
+function isCliProLicensed(env = process.env, options = {}) {
+  const fs = require('fs');
+  const path = require('path');
+  const envKey = env && typeof env.EVALDIFF_LICENSE_KEY === 'string'
+    ? env.EVALDIFF_LICENSE_KEY.trim()
+    : '';
+  if (envKey && /^(EVD-|EVALDIFF-|[A-Z0-9]{4,}-[A-Z0-9]{4,})/i.test(envKey)) {
+    return {
+      isPro: true,
+      source: 'env',
+      tier: detectTier(envKey, null)
+    };
+  }
+
+  const cachePath = options.cacheFilePath || path.join(os.homedir(), '.evaldiff', 'license.json');
+  try {
+    if (fs.existsSync(cachePath)) {
+      const cached = JSON.parse(fs.readFileSync(cachePath, 'utf8'));
+      if (isLicenseCacheActive(cached, options.nowMs ?? Date.now())) {
+        return {
+          isPro: true,
+          source: 'local-cache',
+          tier: cached.tier || detectTier(cached.key, cached.benefitId)
+        };
+      }
+    }
+  } catch (_) {
+    // Ignore unreadable local cache in CI
+  }
+
+  return { isPro: false, source: 'none', tier: 'Free' };
+}
+
 module.exports = {
   POLAR_ORG_ID,
   POLAR_SOLO_CHECKOUT,
   POLAR_TEAM_CHECKOUT,
   POLAR_ACTIVATE_URL,
   POLAR_VALIDATE_URL,
+  POLAR_API_VERSION,
   TEAM_BENEFIT_IDS,
   LICENSE_STATE_KEY,
   detectTier,
@@ -307,5 +348,6 @@ module.exports = {
   getCachedLicenseStatus,
   activateLicenseKey,
   validateLicenseKey,
-  deactivateLocalLicense
+  deactivateLocalLicense,
+  isCliProLicensed
 };

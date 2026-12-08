@@ -750,29 +750,63 @@ function renderDiffSegmentsHtml(segments) {
     .join('');
 }
 
+const CLI_HTML_PREVIEW_UPGRADE_NOTICE =
+  'Preview limited to 10 cases. Unlock full unlimited CI HTML audit reports (Founding 20 Early Adopter: $19 one-time, was $29 — no subscription): https://evaldiff.miaodui.workers.dev/#pricing';
+
 /**
- * Generates a standalone, XSS-safe HTML Regression Report (Pro feature).
+ * Generates a standalone, XSS-safe, interactive offline HTML Regression Audit Report.
+ * Supports Free previewLimit (e.g. 10 cases sorted regressions-first) and Pro unlimited mode.
  */
 function generateHtmlReport(diffResult, reviews = {}, options = {}) {
   const s = diffResult.summary;
   const generatedAt = options.generatedAt || new Date().toISOString();
   const title = options.title || `EvalDiff Regression Report — ${s.baselineFile} vs ${s.candidateFile}`;
   const ciGate = options.ciGate || null;
+  const previewLimit =
+    Number.isFinite(Number(options.previewLimit)) && Number(options.previewLimit) > 0
+      ? Number(options.previewLimit)
+      : null;
+
+  const sortedCases = diffResult.cases.slice().sort((a, b) => {
+    const pa = STATUS_PRIORITY[a.status] ?? 99;
+    const pb = STATUS_PRIORITY[b.status] ?? 99;
+    if (pa !== pb) return pa - pb;
+    if (a.status === 'regression' && b.status === 'regression') {
+      return (a.scoreDelta ?? 0) - (b.scoreDelta ?? 0);
+    }
+    return a.id.localeCompare(b.id, undefined, { numeric: true });
+  });
+
+  const isPreviewCapped = previewLimit !== null && sortedCases.length > previewLimit;
+  const renderedCases = isPreviewCapped ? sortedCases.slice(0, previewLimit) : sortedCases;
+  const remainingHidden = Math.max(0, sortedCases.length - renderedCases.length);
+
   const ciBannerHtml = ciGate
     ? `<div class="ci-banner ${ciGate.passed ? 'ci-pass' : 'ci-fail'}"><strong>CI Regression Gate: ${escapeHtml(ciGate.status)}</strong> — ${escapeHtml(ciGate.summaryLabel)}</div>`
     : '';
 
-  const rowsHtml = diffResult.cases
+  const previewBannerHtml = previewLimit !== null
+    ? `<div class="preview-banner"><strong>Free CI Preview (${renderedCases.length} of ${sortedCases.length} cases shown${remainingHidden > 0 ? ` · ${remainingHidden} more hidden` : ''})</strong> — ${escapeHtml(CLI_HTML_PREVIEW_UPGRADE_NOTICE)} <a href="https://evaldiff.miaodui.workers.dev/#pricing" target="_blank" rel="noopener">Unlock Founding 20 ($19 One-Time)</a></div>`
+    : '';
+
+  const missingIds = Array.isArray(s.missingCaseIds) ? s.missingCaseIds : [];
+  const missingBannerHtml = missingIds.length > 0
+    ? `<div class="missing-banner"><strong>Removed / Missing Baseline Cases (${missingIds.length}):</strong> <code>${escapeHtml(missingIds.join(', '))}</code></div>`
+    : '';
+
+  const rowsHtml = renderedCases
     .map((c) => {
       const rev = reviews[c.id] || 'unreviewed';
       const deltaLabel = c.scoreDelta !== null ? `${c.scoreDelta > 0 ? '+' : ''}${c.scoreDelta}` : 'N/A';
       const latLabel = c.latencyDeltaMs !== null ? `${c.latencyDeltaMs > 0 ? '+' : ''}${c.latencyDeltaMs} ms` : 'N/A';
+      const tokLabel = c.tokenDelta !== null ? `${c.tokenDelta > 0 ? '+' : ''}${c.tokenDelta}` : 'N/A';
       return `
-      <tr class="row-${escapeHtml(c.status)}">
+      <tr class="eval-row row-${escapeHtml(c.status)}" data-status="${escapeHtml(c.status)}">
         <td><code>${escapeHtml(c.id)}</code></td>
         <td><span class="badge badge-${escapeHtml(c.status)}">${escapeHtml(c.status.toUpperCase())}</span></td>
         <td>${c.baselineScore !== null ? c.baselineScore : '—'} → ${c.candidateScore !== null ? c.candidateScore : '—'} <strong>(${escapeHtml(deltaLabel)})</strong></td>
         <td>${escapeHtml(latLabel)}</td>
+        <td>${escapeHtml(tokLabel)}</td>
         <td><span class="rev rev-${escapeHtml(rev)}">${escapeHtml(rev.toUpperCase())}</span></td>
         <td class="pre-cell">${escapeHtml(c.prompt)}</td>
         <td class="pre-cell">${renderDiffSegmentsHtml(c.textDiff)}</td>
@@ -789,17 +823,23 @@ function generateHtmlReport(diffResult, reviews = {}, options = {}) {
   <style>
     body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; margin: 24px; background: #0f172a; color: #e2e8f0; }
     h1 { font-size: 22px; margin-bottom: 4px; }
-    .meta { color: #94a3b8; font-size: 13px; margin-bottom: 20px; }
-    .kpi-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 12px; margin-bottom: 20px; }
+    a { color: #38bdf8; }
+    .meta { color: #94a3b8; font-size: 13px; margin-bottom: 16px; }
+    .kpi-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(155px, 1fr)); gap: 12px; margin-bottom: 16px; }
     .kpi { background: #1e293b; border: 1px solid #334155; border-radius: 8px; padding: 12px 14px; }
-    .kpi-label { font-size: 12px; color: #94a3b8; }
-    .kpi-val { font-size: 22px; font-weight: 700; margin-top: 4px; }
+    .kpi-label { font-size: 11px; color: #94a3b8; text-transform: uppercase; letter-spacing: 0.4px; }
+    .kpi-val { font-size: 21px; font-weight: 700; margin-top: 4px; }
     .neg { color: #f87171; }
     .pos { color: #4ade80; }
+    .warn { color: #fbbf24; }
+    .toolbar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-bottom: 14px; }
+    .fbtn { background: #1e293b; color: #cbd5e1; border: 1px solid #334155; border-radius: 6px; padding: 6px 12px; font-size: 12px; font-weight: 600; cursor: pointer; }
+    .fbtn.active { background: #0284c7; border-color: #38bdf8; color: #fff; }
+    .fsearch { flex: 1; min-width: 220px; background: #0b1220; color: #e2e8f0; border: 1px solid #334155; border-radius: 6px; padding: 6px 10px; font-size: 12.5px; }
     table { width: 100%; border-collapse: collapse; font-size: 13px; background: #1e293b; border-radius: 8px; overflow: hidden; }
     th, td { border-bottom: 1px solid #334155; padding: 10px; text-align: left; vertical-align: top; }
     th { background: #0b1220; color: #cbd5e1; position: sticky; top: 0; }
-    .pre-cell { white-space: pre-wrap; max-width: 360px; word-break: break-word; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px; }
+    .pre-cell { white-space: pre-wrap; max-width: 340px; word-break: break-word; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px; }
     .badge { padding: 2px 8px; border-radius: 999px; font-size: 11px; font-weight: 700; }
     .badge-regression { background: rgba(248,113,113,0.2); color: #fca5a5; }
     .badge-improvement { background: rgba(74,222,128,0.2); color: #86efac; }
@@ -813,22 +853,37 @@ function generateHtmlReport(diffResult, reviews = {}, options = {}) {
     .rev-pass { color: #4ade80; }
     .rev-fail { color: #f87171; }
     .rev-unreviewed { color: #94a3b8; }
-    .ci-banner { padding: 10px 14px; border-radius: 8px; margin-bottom: 16px; font-size: 13px; }
+    .ci-banner { padding: 10px 14px; border-radius: 8px; margin-bottom: 12px; font-size: 13px; }
     .ci-pass { background: rgba(34,197,94,0.16); border: 1px solid #4ade80; color: #bbf7d0; }
     .ci-fail { background: rgba(239,68,68,0.16); border: 1px solid #f87171; color: #fecaca; }
+    .preview-banner { padding: 11px 14px; border-radius: 8px; margin-bottom: 12px; font-size: 13px; background: rgba(56,189,248,0.12); border: 1px solid rgba(56,189,248,0.45); color: #e0f2fe; }
+    .missing-banner { padding: 10px 14px; border-radius: 8px; margin-bottom: 12px; font-size: 12.5px; background: rgba(251,191,36,0.12); border: 1px solid rgba(251,191,36,0.4); color: #fef3c7; }
+    .hidden { display: none; }
+    .foot { margin-top: 16px; font-size: 12px; color: #64748b; }
   </style>
 </head>
 <body>
   <h1>${escapeHtml(title)}</h1>
-  <div class="meta">Generated locally by EvalDiff Workbench · ${escapeHtml(generatedAt)} · 100% Read-Only Local Analysis</div>
+  <div class="meta">Generated 100% locally by EvalDiff v0.4.0 · ${escapeHtml(generatedAt)} · Zero Prompt Uploads · Read-Only Analysis</div>
   ${ciBannerHtml}
+  ${previewBannerHtml}
+  ${missingBannerHtml}
   <div class="kpi-grid">
-    <div class="kpi"><div class="kpi-label">Total Cases</div><div class="kpi-val">${s.totalCases}</div></div>
-    <div class="kpi"><div class="kpi-label">Regressions</div><div class="kpi-val neg">${s.regressions} (${round(s.regressionRate * 100, 1)}%)</div></div>
+    <div class="kpi"><div class="kpi-label">Total Cases</div><div class="kpi-val">${s.totalAvailableCases ?? s.totalCases}</div></div>
+    <div class="kpi"><div class="kpi-label">Regressions</div><div class="kpi-val neg">${s.totalRegressionsAll ?? s.regressions} (${round(s.regressionRate * 100, 1)}%)</div></div>
     <div class="kpi"><div class="kpi-label">Improvements</div><div class="kpi-val pos">${s.improvements} (${round(s.winRate * 100, 1)}%)</div></div>
+    <div class="kpi"><div class="kpi-label">Removed Cases</div><div class="kpi-val ${(s.removedCount || 0) > 0 ? 'warn' : ''}">${s.removedCount ?? s.removedCases ?? 0}</div></div>
     <div class="kpi"><div class="kpi-label">Avg Score Δ</div><div class="kpi-val ${(s.avgScoreDelta ?? 0) < 0 ? 'neg' : 'pos'}">${s.avgScoreDelta !== null ? (s.avgScoreDelta > 0 ? '+' : '') + s.avgScoreDelta : 'N/A'}</div></div>
     <div class="kpi"><div class="kpi-label">Avg Latency Δ</div><div class="kpi-val">${s.avgLatencyDeltaMs !== null ? (s.avgLatencyDeltaMs > 0 ? '+' : '') + s.avgLatencyDeltaMs + ' ms' : 'N/A'}</div></div>
-    <div class="kpi"><div class="kpi-label">Malformed Lines</div><div class="kpi-val">${s.baselineMalformedCount} / ${s.candidateMalformedCount}</div></div>
+    <div class="kpi"><div class="kpi-label">Avg Token Δ</div><div class="kpi-val">${s.avgTokenDelta !== null ? (s.avgTokenDelta > 0 ? '+' : '') + s.avgTokenDelta : 'N/A'}</div></div>
+  </div>
+  <div class="toolbar">
+    <button type="button" class="fbtn active" data-filter="all">All (${renderedCases.length})</button>
+    <button type="button" class="fbtn" data-filter="regression">Regressions</button>
+    <button type="button" class="fbtn" data-filter="improvement">Improvements</button>
+    <button type="button" class="fbtn" data-filter="removed">Removed</button>
+    <button type="button" class="fbtn" data-filter="unchanged">Unchanged</button>
+    <input type="search" id="reportSearch" class="fsearch" placeholder="Search Case ID, prompt, or output diff..." />
   </div>
   <table>
     <thead>
@@ -837,15 +892,48 @@ function generateHtmlReport(diffResult, reviews = {}, options = {}) {
         <th>Status</th>
         <th>Score (Δ)</th>
         <th>Latency Δ</th>
+        <th>Token Δ</th>
         <th>Human Review</th>
         <th>Prompt</th>
         <th>Output Diff</th>
       </tr>
     </thead>
-    <tbody>
+    <tbody id="reportBody">
       ${rowsHtml}
     </tbody>
   </table>
+  <div class="foot">Diffed 100% locally with <a href="https://evaldiff.miaodui.workers.dev/" target="_blank" rel="noopener">EvalDiff</a> (zero prompt uploads).</div>
+  <script>
+    (function () {
+      var activeFilter = 'all';
+      var query = '';
+      var rows = Array.prototype.slice.call(document.querySelectorAll('#reportBody tr.eval-row'));
+      function apply() {
+        var q = query.trim().toLowerCase();
+        rows.forEach(function (tr) {
+          var st = tr.getAttribute('data-status') || '';
+          var matchFilter = activeFilter === 'all' || st === activeFilter;
+          var matchQuery = !q || (tr.textContent || '').toLowerCase().indexOf(q) !== -1;
+          tr.classList.toggle('hidden', !(matchFilter && matchQuery));
+        });
+      }
+      Array.prototype.slice.call(document.querySelectorAll('.fbtn')).forEach(function (btn) {
+        btn.addEventListener('click', function () {
+          Array.prototype.slice.call(document.querySelectorAll('.fbtn')).forEach(function (b) { b.classList.remove('active'); });
+          btn.classList.add('active');
+          activeFilter = btn.getAttribute('data-filter') || 'all';
+          apply();
+        });
+      });
+      var searchEl = document.getElementById('reportSearch');
+      if (searchEl) {
+        searchEl.addEventListener('input', function (e) {
+          query = e.target.value || '';
+          apply();
+        });
+      }
+    })();
+  </script>
 </body>
 </html>`;
 }
@@ -998,13 +1086,15 @@ function generateCiGateWorkflowYaml(options = {}) {
     '        with:',
     "          node-version: '22'",
     '      - name: Run EvalDiff Regression Gate (Zero Dependencies)',
+    '        env:',
+    '          EVALDIFF_LICENSE_KEY: ${{ secrets.EVALDIFF_LICENSE_KEY }}',
     '        run: |',
     `          node bin/evaldiff-gate.js "${baseline}" "${candidate}" \\`,
     `            --max-regressions ${maxReg} \\`,
     `            --max-score-drop ${maxDrop} \\`,
     `            --max-removed ${maxRem} \\`,
     '            --json-out evaldiff-ci-gate.json \\',
-    '            --html-out evaldiff-audit.html',
+    '            --html-report evaldiff-audit.html',
     '      - name: Upload Offline HTML Audit Report',
     '        if: always()',
     '        uses: actions/upload-artifact@v4',
@@ -1025,12 +1115,14 @@ function generateMarkdownPrBadge(diffResult) {
   const scopeNote = s.freeTierCapped
     ? `${s.totalCases} of ${s.totalAvailableCases} cases (Free tier)`
     : `${s.totalCases} cases`;
+  const removedNote = (s.removedCount || 0) > 0 ? ` | **Removed**: ${s.removedCount}` : '';
   return [
     '### EvalDiff Local Regression Check',
     `- **Files**: \`${s.baselineFile}\` → \`${s.candidateFile}\``,
-    `- **Scope**: ${scopeNote} | **Regressions**: ${s.regressions} (${regPct}%) | **Improvements**: ${s.improvements} (${winPct}%)`,
+    `- **Scope**: ${scopeNote} | **Regressions**: ${s.regressions} (${regPct}%) | **Improvements**: ${s.improvements} (${winPct}%)${removedNote}`,
     `- **Avg Score Δ**: \`${scoreStr}\` | **Avg Latency Δ**: \`${latStr}\``,
-    '- *Verified 100% locally with [EvalDiff](https://evaldiff.miaodui.workers.dev/)*'
+    '',
+    '_Diffed 100% locally with [EvalDiff](https://evaldiff.miaodui.workers.dev/) (zero prompt uploads)_'
   ].join('\n');
 }
 
@@ -1043,6 +1135,7 @@ function isValidProLicense(licenseKey) {
 
 module.exports = {
   DEFAULTS,
+  CLI_HTML_PREVIEW_UPGRADE_NOTICE,
   round,
   escapeHtml,
   normalizeRecord,

@@ -4,11 +4,15 @@
 const fs = require('fs');
 const path = require('path');
 const {
+  CLI_HTML_PREVIEW_UPGRADE_NOTICE,
   compareEvalFiles,
   evaluateCiGate,
   formatMissingIdsPreview,
   generateHtmlReport
 } = require('../src/diffEngine');
+const { isCliProLicensed } = require('../src/licenseManager');
+
+const FREE_HTML_PREVIEW_LIMIT = 10;
 
 function parseArgs(argv) {
   const args = {
@@ -19,7 +23,7 @@ function parseArgs(argv) {
     maxRemoved: null,
     json: false,
     jsonOut: null,
-    htmlOut: null,
+    htmlReport: null,
     help: false
   };
   const positional = [];
@@ -37,8 +41,8 @@ function parseArgs(argv) {
       args.maxRemoved = Number(argv[++i]);
     } else if (token === '--json-out' && argv[i + 1] !== undefined) {
       args.jsonOut = argv[++i];
-    } else if (token === '--html-out' && argv[i + 1] !== undefined) {
-      args.htmlOut = argv[++i];
+    } else if ((token === '--html-report' || token === '--html-out') && argv[i + 1] !== undefined) {
+      args.htmlReport = argv[++i];
     } else if (!token.startsWith('-')) {
       positional.push(token);
     }
@@ -48,7 +52,7 @@ function parseArgs(argv) {
   return args;
 }
 
-function formatHumanReport(diffResult, gate) {
+function formatHumanReport(diffResult, gate, htmlInfo) {
   const s = diffResult.summary;
   const lines = [
     `EvalDiff CI Regression Gate [${gate.status}]`,
@@ -63,6 +67,15 @@ function formatHumanReport(diffResult, gate) {
 
   for (const w of gate.warnings || []) {
     lines.push(`WARN: ${w}`);
+  }
+
+  if (htmlInfo) {
+    if (htmlInfo.mode === 'pro-full') {
+      lines.push(`HTML Audit Report (${htmlInfo.tier}, ${htmlInfo.renderedCases} cases): ${htmlInfo.path}`);
+    } else {
+      lines.push(`HTML Audit Report (Free preview, ${htmlInfo.renderedCases} of ${htmlInfo.totalCases} cases): ${htmlInfo.path}`);
+      lines.push(CLI_HTML_PREVIEW_UPGRADE_NOTICE);
+    }
   }
 
   if (!gate.passed) {
@@ -81,19 +94,20 @@ async function main() {
   if (opts.help || !opts.baseline || !opts.candidate) {
     console.log(
       [
-        'EvalDiff CI Regression Gate v0.3.1 (Zero Dependencies · 100% Local)',
+        'EvalDiff CI Regression Gate v0.4.0 (Zero Dependencies · 100% Local)',
         '',
         'Usage:',
         '  node bin/evaldiff-gate.js <baseline.jsonl> <candidate.jsonl> [options]',
         '',
         'Options:',
-        '  --max-regressions <n>    Max allowed regressions before exit 1 (default: 0)',
-        '  --max-score-drop <num>   Max allowed negative avg score delta (default: 0.02)',
-        '  --max-removed <n>        Max allowed missing baseline cases (e.g. --max-removed 0)',
-        '  --json                   Print machine-readable JSON (includes removedCount & missingCaseIds)',
-        '  --json-out <file>        Write standardized JSON gate report',
-        '  --html-out <file>        Write standalone offline HTML audit report',
-        '  -h, --help               Show this help'
+        '  --max-regressions <n>       Max allowed regressions before exit 1 (default: 0)',
+        '  --max-score-drop <num>      Max allowed negative avg score delta (default: 0.02)',
+        '  --max-removed <n>           Max allowed missing baseline cases (e.g. --max-removed 0)',
+        '  --html-report <file.html>   Generate standalone offline interactive HTML audit report',
+        '                              (Free: 10-case preview; Pro via EVALDIFF_LICENSE_KEY: unlimited)',
+        '  --json                      Print machine-readable JSON (includes removedCount & missingCaseIds)',
+        '  --json-out <file>           Write standardized JSON gate report',
+        '  -h, --help                  Show this help'
       ].join('\n')
     );
     process.exit(opts.help ? 0 : 2);
@@ -111,18 +125,36 @@ async function main() {
     maxRemoved: opts.maxRemoved
   });
 
+  let htmlInfo = null;
+  if (opts.htmlReport) {
+    const cliLic = isCliProLicensed(process.env);
+    const outPath = path.resolve(opts.htmlReport);
+    const isPro = cliLic.isPro;
+    const html = generateHtmlReport(diffResult, {}, {
+      ciGate: gate,
+      previewLimit: isPro ? null : FREE_HTML_PREVIEW_LIMIT
+    });
+    fs.writeFileSync(outPath, html, 'utf8');
+    const totalCases = diffResult.cases.length;
+    htmlInfo = {
+      path: outPath,
+      mode: isPro ? 'pro-full' : 'free-preview',
+      tier: cliLic.tier,
+      totalCases,
+      renderedCases: isPro ? totalCases : Math.min(FREE_HTML_PREVIEW_LIMIT, totalCases),
+      upgradeNotice: isPro ? null : CLI_HTML_PREVIEW_UPGRADE_NOTICE
+    };
+    gate.htmlReport = htmlInfo;
+  }
+
   if (opts.jsonOut) {
     fs.writeFileSync(path.resolve(opts.jsonOut), JSON.stringify(gate, null, 2), 'utf8');
-  }
-  if (opts.htmlOut) {
-    const html = generateHtmlReport(diffResult, {}, { ciGate: gate });
-    fs.writeFileSync(path.resolve(opts.htmlOut), html, 'utf8');
   }
 
   if (opts.json) {
     console.log(JSON.stringify(gate, null, 2));
   } else {
-    console.log(formatHumanReport(diffResult, gate));
+    console.log(formatHumanReport(diffResult, gate, htmlInfo));
   }
 
   process.exit(gate.passed ? 0 : 1);
@@ -135,4 +167,4 @@ if (require.main === module) {
   });
 }
 
-module.exports = { parseArgs, formatHumanReport };
+module.exports = { parseArgs, formatHumanReport, FREE_HTML_PREVIEW_LIMIT };
