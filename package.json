@@ -2,7 +2,7 @@
   "name": "evaldiff-workbench",
   "displayName": "EvalDiff — JSONL, Promptfoo & LLM Eval Diff",
   "description": "100% local, strictly read-only streaming JSONL diff & regression workbench for LLM evals. Works natively in Cursor, Windsurf, Kiro, Trae, Antigravity, VSCodium & VS Code. Spot score regressions, latency/token deltas, and run CI gates without OOM crashes.",
-  "version": "0.4.0",
+  "version": "0.4.1",
   "publisher": "miaodui",
   "icon": "icon.png",
   "license": "MIT",

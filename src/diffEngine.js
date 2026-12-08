@@ -118,6 +118,50 @@ function extractScore(obj) {
   return null;
 }
 
+function cleanReasonText(text, maxChars = 280) {
+  if (typeof text !== 'string') {
+    return null;
+  }
+  const compact = text.replace(/\s+/g, ' ').trim();
+  if (!compact) {
+    return null;
+  }
+  if (compact.length <= maxChars) {
+    return compact;
+  }
+  return `${compact.slice(0, Math.max(1, maxChars - 3))}...`;
+}
+
+function extractReason(obj, maxChars = 280) {
+  const topKeys = ['reason', 'comment', 'rationale', 'explanation', 'judge_reason', 'judgeReason', 'feedback'];
+  for (const key of topKeys) {
+    if (Object.prototype.hasOwnProperty.call(obj, key) && typeof obj[key] === 'string') {
+      const cleaned = cleanReasonText(obj[key], maxChars);
+      if (cleaned) {
+        return cleaned;
+      }
+    }
+  }
+  if (Array.isArray(obj.scores) && obj.scores.length > 0) {
+    // Prefer comment from the lowest/failing score entry when multiple Langfuse scores exist
+    const withComment = [];
+    for (const s of obj.scores) {
+      if (!s || typeof s !== 'object') continue;
+      const rawTxt = s.comment ?? s.reason ?? s.rationale ?? s.explanation;
+      const cleaned = cleanReasonText(rawTxt, maxChars);
+      if (cleaned) {
+        const numericVal = typeof s.value === 'number' ? s.value : (typeof s.score === 'number' ? s.score : Infinity);
+        withComment.push({ val: numericVal, text: cleaned });
+      }
+    }
+    if (withComment.length > 0) {
+      withComment.sort((a, b) => a.val - b.val);
+      return withComment[0].text;
+    }
+  }
+  return null;
+}
+
 function extractNumber(obj, keys) {
   for (const key of keys) {
     if (Object.prototype.hasOwnProperty.call(obj, key) && obj[key] !== undefined && obj[key] !== null && obj[key] !== '') {
@@ -183,6 +227,7 @@ function normalizeRecord(raw, lineNumber, maxFieldChars = DEFAULTS.maxFieldChars
   const expectedRes = stringifyField(expectedVal, maxFieldChars);
 
   const score = extractScore(raw);
+  const reason = extractReason(raw);
   const latencyMs = extractNumber(raw, ['latency_ms', 'latencyMs', 'duration_ms', 'durationMs', 'elapsed_ms', 'latency']);
   const tokens = extractTokens(raw);
   const model = pickFirst(raw, ['model', 'model_name', 'modelName']);
@@ -194,6 +239,7 @@ function normalizeRecord(raw, lineNumber, maxFieldChars = DEFAULTS.maxFieldChars
     output: outputRes.text,
     expected: expectedRes.text,
     score,
+    reason,
     latencyMs,
     tokens,
     model: model !== undefined ? String(model) : null,
@@ -585,6 +631,9 @@ async function compareEvalFiles(baselinePath, candidatePath, options = {}) {
       baselineScore: baseRec ? baseRec.score : null,
       candidateScore: candRec ? candRec.score : null,
       scoreDelta,
+      baselineReason: baseRec ? baseRec.reason : null,
+      candidateReason: candRec ? candRec.reason : null,
+      reason: (candRec && candRec.reason) || (baseRec && baseRec.reason) || null,
       baselineLatencyMs: baseRec ? baseRec.latencyMs : null,
       candidateLatencyMs: candRec ? candRec.latencyMs : null,
       latencyDeltaMs,
@@ -1093,6 +1142,7 @@ function generateCiGateWorkflowYaml(options = {}) {
     `            --max-regressions ${maxReg} \\`,
     `            --max-score-drop ${maxDrop} \\`,
     `            --max-removed ${maxRem} \\`,
+    '            --pr-comment evaldiff-pr-comment.md \\',
     '            --json-out evaldiff-ci-gate.json \\',
     '            --html-report evaldiff-audit.html',
     '      - name: Upload Offline HTML Audit Report',
@@ -1104,6 +1154,80 @@ function generateCiGateWorkflowYaml(options = {}) {
     '            evaldiff-audit.html',
     '            evaldiff-ci-gate.json'
   ].join('\n');
+}
+
+function pluralize(count, singular, plural) {
+  return `${count} ${count === 1 ? singular : plural}`;
+}
+
+function formatAvgDelta(val) {
+  if (val === null || val === undefined || Number.isNaN(val)) {
+    return 'N/A';
+  }
+  if (val === 0) {
+    return '0.00';
+  }
+  const sign = val > 0 ? '+' : '';
+  return Math.abs(val) >= 0.01 ? `${sign}${val.toFixed(2)}` : `${sign}${val}`;
+}
+
+/**
+ * Generates a concise, privacy-safe Markdown PR Comment summary.
+ * Strictly NEVER includes raw prompt/input/output text.
+ */
+function generatePrCommentMarkdown(diffResult, gate, options = {}) {
+  const s = diffResult.summary;
+  const maxListedRegressions = options.maxListedRegressions ?? 3;
+  const regCount = gate ? gate.metrics.regressions : (s.totalRegressionsAll ?? s.regressions);
+  const impCount = gate ? gate.metrics.improvements : (s.improvements + (s.hiddenImprovementsCount || 0));
+  const remCount = gate ? gate.removedCount : (s.removedCount ?? s.removedCases ?? 0);
+  const missingIds = gate ? (gate.missingCaseIds || []) : (s.missingCaseIds || []);
+  const status = gate ? gate.status : (regCount > 0 ? 'FAIL' : 'PASS');
+  const avgDeltaStr = formatAvgDelta(s.avgScoreDelta);
+
+  const lines = [
+    `**EvalDiff CI Gate [${status}]** — **${pluralize(regCount, 'regression', 'regressions')} · ${pluralize(remCount, 'missing case', 'missing cases')} · ${pluralize(impCount, 'improvement', 'improvements')}** (avg score delta: ${avgDeltaStr})`,
+    ''
+  ];
+
+  const regressions = diffResult.cases
+    .filter((c) => c.status === 'regression')
+    .sort((a, b) => (a.scoreDelta ?? 0) - (b.scoreDelta ?? 0) || a.id.localeCompare(b.id, undefined, { numeric: true }));
+
+  if (regressions.length > 0) {
+    const listed = regressions.slice(0, maxListedRegressions);
+    listed.forEach((c, idx) => {
+      const label = idx === 0 ? 'Top regression' : 'Regression';
+      const baseS = c.baselineScore !== null ? c.baselineScore : '—';
+      const candS = c.candidateScore !== null ? c.candidateScore : '—';
+      const deltaS = c.scoreDelta !== null ? `${c.scoreDelta > 0 ? '+' : ''}${c.scoreDelta}` : 'N/A';
+      const reasonText = c.candidateReason || c.baselineReason || null;
+      const reasonPart = reasonText ? ` — "${reasonText}"` : '';
+      lines.push(`- **${label}:** \`${c.id}\` (\`${baseS} → ${candS}\`, \`${deltaS}\`)${reasonPart}`);
+    });
+    const extraReg = Math.max(0, regCount - listed.length);
+    if (extraReg > 0) {
+      lines.push(`- _+${pluralize(extraReg, 'more regression', 'more regressions')} omitted for brevity_`);
+    }
+  }
+
+  if (remCount > 0) {
+    const shown = missingIds.slice(0, 20).map((id) => `\`${id}\``).join(', ');
+    const rest = missingIds.length - 20;
+    const suffix = rest > 0 ? ` ... and ${rest} more` : '';
+    lines.push(`- **Missing case IDs (${remCount}):** ${shown}${suffix}`);
+  }
+
+  if (gate && !gate.passed && Array.isArray(gate.failures) && gate.failures.length > 0) {
+    lines.push(`- **Gate check failed:** ${gate.failures.join('; ')}`);
+  }
+
+  lines.push('');
+  lines.push('Full input/output diff stays local or inside access-controlled CI artifacts via `--html-report`.');
+  lines.push('');
+  lines.push('_Diffed 100% locally with [EvalDiff](https://evaldiff.miaodui.workers.dev/)_');
+
+  return lines.join('\n');
 }
 
 function generateMarkdownPrBadge(diffResult) {
@@ -1138,6 +1262,7 @@ module.exports = {
   CLI_HTML_PREVIEW_UPGRADE_NOTICE,
   round,
   escapeHtml,
+  extractReason,
   normalizeRecord,
   streamParseJsonl,
   computeWordDiff,
@@ -1148,6 +1273,7 @@ module.exports = {
   generateCiGateWorkflowYaml,
   generateHtmlReport,
   generateCsvReport,
+  generatePrCommentMarkdown,
   generateMarkdownPrBadge,
   isValidProLicense
 };

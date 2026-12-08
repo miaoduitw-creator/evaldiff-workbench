@@ -8,7 +8,8 @@ const {
   compareEvalFiles,
   evaluateCiGate,
   formatMissingIdsPreview,
-  generateHtmlReport
+  generateHtmlReport,
+  generatePrCommentMarkdown
 } = require('../src/diffEngine');
 const { isCliProLicensed } = require('../src/licenseManager');
 
@@ -24,6 +25,7 @@ function parseArgs(argv) {
     json: false,
     jsonOut: null,
     htmlReport: null,
+    prComment: null,
     help: false
   };
   const positional = [];
@@ -43,6 +45,8 @@ function parseArgs(argv) {
       args.jsonOut = argv[++i];
     } else if ((token === '--html-report' || token === '--html-out') && argv[i + 1] !== undefined) {
       args.htmlReport = argv[++i];
+    } else if (token === '--pr-comment' && argv[i + 1] !== undefined) {
+      args.prComment = argv[++i];
     } else if (!token.startsWith('-')) {
       positional.push(token);
     }
@@ -52,7 +56,7 @@ function parseArgs(argv) {
   return args;
 }
 
-function formatHumanReport(diffResult, gate, htmlInfo) {
+function formatHumanReport(diffResult, gate, htmlInfo, prCommentPath) {
   const s = diffResult.summary;
   const lines = [
     `EvalDiff CI Regression Gate [${gate.status}]`,
@@ -78,6 +82,10 @@ function formatHumanReport(diffResult, gate, htmlInfo) {
     }
   }
 
+  if (prCommentPath) {
+    lines.push(`PR Comment Markdown (privacy-safe): ${prCommentPath}`);
+  }
+
   if (!gate.passed) {
     for (const f of gate.failures) {
       lines.push(`FAIL: ${f}`);
@@ -94,7 +102,7 @@ async function main() {
   if (opts.help || !opts.baseline || !opts.candidate) {
     console.log(
       [
-        'EvalDiff CI Regression Gate v0.4.0 (Zero Dependencies · 100% Local)',
+        'EvalDiff CI Regression Gate v0.4.1 (Zero Dependencies · 100% Local)',
         '',
         'Usage:',
         '  node bin/evaldiff-gate.js <baseline.jsonl> <candidate.jsonl> [options]',
@@ -103,6 +111,8 @@ async function main() {
         '  --max-regressions <n>       Max allowed regressions before exit 1 (default: 0)',
         '  --max-score-drop <num>      Max allowed negative avg score delta (default: 0.02)',
         '  --max-removed <n>           Max allowed missing baseline cases (e.g. --max-removed 0)',
+        '  --pr-comment <file.md|->    Write privacy-safe concise PR comment Markdown (no raw prompts/outputs;',
+        '                              use "-" to print directly to stdout for gh pr comment --body-file -)',
         '  --html-report <file.html>   Generate standalone offline interactive HTML audit report',
         '                              (Free: 10-case preview; Pro via EVALDIFF_LICENSE_KEY: unlimited)',
         '  --json                      Print machine-readable JSON (includes removedCount & missingCaseIds)',
@@ -147,14 +157,27 @@ async function main() {
     gate.htmlReport = htmlInfo;
   }
 
+  let prCommentOutPath = null;
+  let prCommentMd = null;
+  if (opts.prComment) {
+    prCommentMd = generatePrCommentMarkdown(diffResult, gate);
+    if (opts.prComment !== '-') {
+      prCommentOutPath = path.resolve(opts.prComment);
+      fs.writeFileSync(prCommentOutPath, prCommentMd + '\n', 'utf8');
+      gate.prComment = { path: prCommentOutPath };
+    }
+  }
+
   if (opts.jsonOut) {
     fs.writeFileSync(path.resolve(opts.jsonOut), JSON.stringify(gate, null, 2), 'utf8');
   }
 
-  if (opts.json) {
+  if (opts.prComment === '-') {
+    console.log(prCommentMd);
+  } else if (opts.json) {
     console.log(JSON.stringify(gate, null, 2));
   } else {
-    console.log(formatHumanReport(diffResult, gate, htmlInfo));
+    console.log(formatHumanReport(diffResult, gate, htmlInfo, prCommentOutPath));
   }
 
   process.exit(gate.passed ? 0 : 1);

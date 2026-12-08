@@ -17,7 +17,7 @@
 
 With **OpenAI Hosted Evals sunset on November 30, 2026**, teams running Promptfoo, Inspect AI, DeepEval, `lm-evaluation-harness`, or custom Python harnesses need a fast, zero-cloud way to compare baseline vs. candidate `.jsonl` runs without uploading sensitive prompts to another SaaS dashboard.
 
-**EvalDiff (`v0.4.0`)** runs **100% locally** inside your editor, auto-detects OpenAI Evals, Promptfoo, **Langfuse**, Inspect AI, DeepEval, and `lm-evaluation-harness` JSONL exports, streams 50MB–200MB files safely without OOM crashes, and ships a zero-dependency CI Regression Gate (`--max-removed 0` + `--html-report` standalone interactive HTML reports).
+**EvalDiff (`v0.4.1`)** runs **100% locally** inside your editor, auto-detects OpenAI Evals, Promptfoo, **Langfuse**, Inspect AI, DeepEval, and `lm-evaluation-harness` JSONL exports, streams 50MB–200MB files safely without OOM crashes, and ships a zero-dependency CI Regression Gate (`--max-removed 0` + privacy-safe `--pr-comment` + `--html-report` standalone interactive HTML reports).
 
 ![EvalDiff Offline HTML Regression Audit Report](media/evaldiff-html-report.png)
 
@@ -72,18 +72,35 @@ Or right-click any two `.jsonl` files in Explorer → **`EvalDiff: Compare Two E
 
 ---
 
-## Zero-Dependency CI Regression Gate (`--max-removed 0` + `--html-report`)
+## Zero-Dependency CI Regression Gate (`--max-removed 0` + `--pr-comment` + `--html-report`)
 
-Enforce regression, score-drop, and **missing/truncated case** thresholds directly in GitHub Actions or GitLab CI with zero `npm install` — and output a standalone interactive HTML audit report your PM or Tech Lead can open straight from GitHub Actions Artifacts:
+Enforce regression, score-drop, and **missing/truncated case** thresholds directly in GitHub Actions or GitLab CI with zero `npm install` — post a **privacy-safe concise PR comment** (zero raw prompts/outputs leaked!) and upload a standalone interactive HTML audit report to GitHub Actions Artifacts:
 
 ```bash
-# Free: generates a 10-case preview HTML report
-# Pro (set EVALDIFF_LICENSE_KEY): generates full unlimited interactive HTML audit report
+# Write privacy-safe PR comment + standalone interactive HTML audit report
 node bin/evaldiff-gate.js baseline.jsonl candidate.jsonl \
   --max-regressions 0 \
   --max-score-drop 0.02 \
   --max-removed 0 \
+  --pr-comment evaldiff-pr-comment.md \
   --html-report evaldiff-audit.html
+
+# Or pipe directly into GitHub CLI (stdout mode via "-"):
+node bin/evaldiff-gate.js baseline.jsonl candidate.jsonl --max-removed 0 --pr-comment - | gh pr comment --body-file -
+```
+
+Example `--pr-comment` output (exposes a flat-average regression, extracts the judge/Langfuse `scores[].comment`, lists missing case IDs, and never leaks raw `input`/`output` text):
+
+```markdown
+**EvalDiff CI Gate [FAIL]** — **1 regression · 1 missing case · 1 improvement** (avg score delta: 0.00)
+
+- **Top regression:** `clip-001` (`1 → 0`, `-1`) — "the 30s rule dropped a hook i'd post at 27s."
+- **Missing case IDs (1):** `clip-002`
+- **Gate check failed:** Regressions (1) exceeded max allowed (0); removed cases (1) exceeded --max-removed (0)
+
+Full input/output diff stays local or inside access-controlled CI artifacts via `--html-report`.
+
+_Diffed 100% locally with [EvalDiff](https://evaldiff.miaodui.workers.dev/)_
 ```
 
 Example terminal output when a candidate export silently drops a baseline case:

@@ -565,3 +565,107 @@ test('9. v0.4.0 CLI --html-report generates 10-case Free preview vs unlimited in
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
 });
+
+test('10. v0.4.1 Amit mixed scenario: --pr-comment exposes flat-average regression, extracts Langfuse comment, zero prompt/output leak', async () => {
+  const gateCli = path.join(__dirname, 'bin', 'evaldiff-gate.js');
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'evaldiff_pr_comment_'));
+  const baseFile = path.join(tmpDir, 'baseline.jsonl');
+  const candFile = path.join(tmpDir, 'candidate.jsonl');
+  const prFile = path.join(tmpDir, 'pr-comment.md');
+
+  try {
+    // Exact Amit mixed test:
+    // baseline: clip-001 (1), clip-002 (1), clip-003 (0)
+    // candidate: clip-001 (0, Langfuse scores[].comment), clip-002 deleted, clip-003 (1) -> avg score delta = 0.00!
+    fs.writeFileSync(
+      baseFile,
+      [
+        JSON.stringify({ id: 'clip-001', input: 'CONFIDENTIAL_RAW_INPUT_001', output: 'CONFIDENTIAL_BASE_OUT_001', score: 1 }),
+        JSON.stringify({ id: 'clip-002', input: 'CONFIDENTIAL_RAW_INPUT_002', output: 'CONFIDENTIAL_BASE_OUT_002', score: 1 }),
+        JSON.stringify({ id: 'clip-003', input: 'CONFIDENTIAL_RAW_INPUT_003', output: 'CONFIDENTIAL_BASE_OUT_003', score: 0 })
+      ].join('\n') + '\n',
+      'utf8'
+    );
+    fs.writeFileSync(
+      candFile,
+      [
+        JSON.stringify({
+          id: 'clip-001',
+          input: 'CONFIDENTIAL_RAW_INPUT_001',
+          output: 'CONFIDENTIAL_CAND_OUT_001',
+          scores: [{ name: 'hook_quality', value: 0, comment: "the 30s rule dropped a hook i'd post at 27s." }]
+        }),
+        JSON.stringify({
+          id: 'clip-003',
+          input: 'CONFIDENTIAL_RAW_INPUT_003',
+          output: 'CONFIDENTIAL_CAND_OUT_003',
+          score: 1
+        })
+      ].join('\n') + '\n',
+      'utf8'
+    );
+
+    // 10a. Write --pr-comment <file.md> with --max-removed 0 (expect exit 1)
+    let fileExit = 0;
+    try {
+      execFileSync(process.execPath, [gateCli, baseFile, candFile, '--max-removed', '0', '--pr-comment', prFile], {
+        encoding: 'utf8',
+        stdio: 'pipe'
+      });
+    } catch (err) {
+      fileExit = err.status;
+    }
+    assert.equal(fileExit, 1);
+
+    const md = fs.readFileSync(prFile, 'utf8');
+    assert.ok(md.includes('**EvalDiff CI Gate [FAIL]** — **1 regression · 1 missing case · 1 improvement** (avg score delta: 0.00)'));
+    assert.ok(md.includes('`clip-001`'));
+    assert.ok(md.includes("the 30s rule dropped a hook i'd post at 27s."));
+    assert.ok(md.includes('`clip-002`'));
+    assert.ok(md.includes('Full input/output diff stays local or inside access-controlled CI artifacts via `--html-report`.'));
+    assert.ok(md.includes('_Diffed 100% locally with [EvalDiff](https://evaldiff.miaodui.workers.dev/)_'));
+
+    // Strict Privacy-by-Default check: ZERO raw input/output leaked, ZERO "undefined"
+    assert.ok(!md.includes('CONFIDENTIAL_RAW_INPUT'), 'PR comment must never leak raw input text');
+    assert.ok(!md.includes('CONFIDENTIAL_BASE_OUT'), 'PR comment must never leak baseline output text');
+    assert.ok(!md.includes('CONFIDENTIAL_CAND_OUT'), 'PR comment must never leak candidate output text');
+    assert.ok(!md.includes('undefined'), 'PR comment must never print undefined');
+
+    // 10b. Stdout pipe mode: --pr-comment -
+    let pipeExit = 0;
+    let pipeStdout = '';
+    try {
+      execFileSync(process.execPath, [gateCli, baseFile, candFile, '--max-removed', '0', '--pr-comment', '-'], {
+        encoding: 'utf8',
+        stdio: 'pipe'
+      });
+    } catch (err) {
+      pipeExit = err.status;
+      pipeStdout = (err.stdout || '').trim();
+    }
+    assert.equal(pipeExit, 1);
+    assert.equal(pipeStdout, md.trim());
+
+    // 10c. Regression with NO reason field renders cleanly (no "undefined", no empty quotes)
+    const noReasonCand = path.join(tmpDir, 'no_reason_cand.jsonl');
+    fs.writeFileSync(
+      noReasonCand,
+      JSON.stringify({ id: 'clip-001', input: 'SECRET', output: 'SECRET_OUT', score: 0 }) + '\n',
+      'utf8'
+    );
+    let nrOut = '';
+    try {
+      execFileSync(process.execPath, [gateCli, baseFile, noReasonCand, '--pr-comment', '-'], {
+        encoding: 'utf8',
+        stdio: 'pipe'
+      });
+    } catch (err) {
+      nrOut = err.stdout || '';
+    }
+    assert.ok(nrOut.includes('- **Top regression:** `clip-001` (`1 → 0`, `-1`)'));
+    assert.ok(!nrOut.includes('undefined'));
+    assert.ok(!nrOut.includes('SECRET'));
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
