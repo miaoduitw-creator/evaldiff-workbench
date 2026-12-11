@@ -2,6 +2,12 @@
 
 All notable changes to **EvalDiff — JSONL, Promptfoo & LLM Eval Diff** are documented here.
 
+## [0.4.3] - 2026-12-11
+
+### Fixed
+- **Candidate-Only `inconclusive` Case Handling**: New rows present only in Candidate JSONL (no matching Baseline row) with `status`/`label`/`result`/`verdict` in `inconclusive|skipped|skip|abstained|indeterminate` or explicit `passed: null` / `pass: null` / `is_pass: null` are now classified into the `inconclusive` bucket (`inconclusiveCount`, `inconclusiveCaseIds`, `hiddenInconclusiveCount`) instead of `added`, preserving `candidateOnly: true` and extracting `reason`/`rationale` for both `--pr-comment` and standalone HTML reports. Non-inconclusive candidate-only rows remain `added` with 100% backward compatibility.
+- **CLI `--pr-comment` Headline & `--json` Combination**: Standardized `--pr-comment` headline order to `regressions · missing cases · improvements · N inconclusive`, added `regressedCount`, `improvedCount`, and `addedCount` to CI Gate JSON output, and ensured `--pr-comment - --json` outputs valid machine-readable JSON containing both gate metrics and `prComment.markdown`.
+
 ## [0.4.2] - 2026-12-11
 
 ### Added

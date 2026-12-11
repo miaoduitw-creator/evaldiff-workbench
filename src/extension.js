@@ -563,7 +563,7 @@ function buildDiffWebviewHtml(isPro, tierLabel) {
     <div>
       <div class="title-row">
         <span class="title">EvalDiff — AI Eval Regression Workbench</span>
-        <span class="tier-pill">v0.4.2 · ${safeTier}</span>
+        <span class="tier-pill">v0.4.3 · ${safeTier}</span>
         <span class="privacy-pill">100% Local JSONL · Zero Prompt Uploads</span>
       </div>
       <div class="subtitle" id="filesSubtitle">Loading read-only streaming diff...</div>

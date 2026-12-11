@@ -489,6 +489,9 @@ function computeWordDiff(baselineText, candidateText, maxTokens = 220) {
 
 function classifyStatus(baseRec, candRec, threshold) {
   if (!baseRec && candRec) {
+    if (candRec.inconclusive) {
+      return { status: 'inconclusive', scoreDelta: null };
+    }
     return { status: 'added', scoreDelta: null };
   }
   if (baseRec && !candRec) {
@@ -562,7 +565,7 @@ async function compareEvalFiles(baselinePath, candidatePath, options = {}) {
     const oc = candMap.get(oid) || null;
     if (ob && !oc) {
       missingCaseIds.push(oid);
-    } else if (ob && oc && (ob.inconclusive || oc.inconclusive)) {
+    } else if ((ob && ob.inconclusive) || (oc && oc.inconclusive)) {
       inconclusiveCaseIds.push(oid);
     }
   }
@@ -570,6 +573,7 @@ async function compareEvalFiles(baselinePath, candidatePath, options = {}) {
   let hiddenRegressionsCount = 0;
   let hiddenImprovementsCount = 0;
   let hiddenInconclusiveCount = 0;
+  let hiddenAddedCount = 0;
   for (const hid of hiddenIds) {
     const hb = baseMap.get(hid) || null;
     const hc = candMap.get(hid) || null;
@@ -577,6 +581,7 @@ async function compareEvalFiles(baselinePath, candidatePath, options = {}) {
     if (hStatus === 'regression') hiddenRegressionsCount += 1;
     else if (hStatus === 'improvement') hiddenImprovementsCount += 1;
     else if (hStatus === 'inconclusive') hiddenInconclusiveCount += 1;
+    else if (hStatus === 'added') hiddenAddedCount += 1;
   }
 
   const cases = [];
@@ -645,7 +650,11 @@ async function compareEvalFiles(baselinePath, candidatePath, options = {}) {
         tokenDelta = round(dTok, 2);
       }
     } else if (candRec) {
-      addedCases += 1;
+      if (status === 'inconclusive') {
+        inconclusive += 1;
+      } else {
+        addedCases += 1;
+      }
     } else if (baseRec) {
       removedCases += 1;
     }
@@ -658,6 +667,7 @@ async function compareEvalFiles(baselinePath, candidatePath, options = {}) {
     cases.push({
       id,
       status,
+      candidateOnly: !baseRec && Boolean(candRec),
       prompt,
       expected,
       baselineOutput,
@@ -694,6 +704,7 @@ async function compareEvalFiles(baselinePath, candidatePath, options = {}) {
     matchedCases,
     scoredMatched,
     addedCases,
+    addedCount: addedCases + hiddenAddedCount,
     removedCases,
     removedCount: missingCaseIds.length,
     missingCaseIds,
@@ -888,16 +899,18 @@ function generateHtmlReport(diffResult, reviews = {}, options = {}) {
       const deltaLabel = c.scoreDelta !== null ? `${c.scoreDelta > 0 ? '+' : ''}${c.scoreDelta}` : 'N/A';
       const latLabel = c.latencyDeltaMs !== null ? `${c.latencyDeltaMs > 0 ? '+' : ''}${c.latencyDeltaMs} ms` : 'N/A';
       const tokLabel = c.tokenDelta !== null ? `${c.tokenDelta > 0 ? '+' : ''}${c.tokenDelta}` : 'N/A';
+      const newPill = c.candidateOnly ? ' <span class="badge badge-added">NEW</span>' : '';
+      const reasonHtml = c.reason ? `<div class="reason-note">Reason: ${escapeHtml(c.reason)}</div>` : '';
       return `
       <tr class="eval-row row-${escapeHtml(c.status)}" data-status="${escapeHtml(c.status)}">
         <td><code>${escapeHtml(c.id)}</code></td>
-        <td><span class="badge badge-${escapeHtml(c.status)}">${escapeHtml(c.status.toUpperCase())}</span></td>
+        <td><span class="badge badge-${escapeHtml(c.status)}">${escapeHtml(c.status.toUpperCase())}</span>${newPill}</td>
         <td>${c.baselineScore !== null ? c.baselineScore : '—'} → ${c.candidateScore !== null ? c.candidateScore : '—'} <strong>(${escapeHtml(deltaLabel)})</strong></td>
         <td>${escapeHtml(latLabel)}</td>
         <td>${escapeHtml(tokLabel)}</td>
         <td><span class="rev rev-${escapeHtml(rev)}">${escapeHtml(rev.toUpperCase())}</span></td>
         <td class="pre-cell">${escapeHtml(c.prompt)}</td>
-        <td class="pre-cell">${renderDiffSegmentsHtml(c.textDiff)}</td>
+        <td class="pre-cell">${renderDiffSegmentsHtml(c.textDiff)}${reasonHtml}</td>
       </tr>`;
     })
     .join('\n');
@@ -936,6 +949,7 @@ function generateHtmlReport(diffResult, reviews = {}, options = {}) {
     .badge-removed { background: rgba(251,191,36,0.2); color: #fde68a; }
     .badge-inconclusive { background: rgba(192,132,252,0.22); color: #e9d5ff; }
     .badge-unscored { background: rgba(148,163,184,0.15); color: #94a3b8; }
+    .reason-note { margin-top: 4px; color: #cbd5e1; font-size: 11.5px; }
     .diff-add { background: rgba(34,197,94,0.28); text-decoration: none; padding: 0 2px; border-radius: 2px; }
     .diff-del { background: rgba(239,68,68,0.28); text-decoration: line-through; padding: 0 2px; border-radius: 2px; }
     .rev { font-size: 11px; font-weight: 600; }
@@ -953,7 +967,7 @@ function generateHtmlReport(diffResult, reviews = {}, options = {}) {
 </head>
 <body>
   <h1>${escapeHtml(title)}</h1>
-  <div class="meta">Generated 100% locally by EvalDiff v0.4.2 · ${escapeHtml(generatedAt)} · Zero Prompt Uploads · Read-Only Analysis</div>
+  <div class="meta">Generated 100% locally by EvalDiff v0.4.3 · ${escapeHtml(generatedAt)} · Zero Prompt Uploads · Read-Only Analysis</div>
   ${ciBannerHtml}
   ${previewBannerHtml}
   ${missingBannerHtml}
@@ -1113,6 +1127,8 @@ function evaluateCiGate(diffResult, thresholds = {}) {
   const maxRemoved = hasMaxRemoved ? Number(thresholds.maxRemoved) : null;
 
   const totalRegressions = s.totalRegressionsAll ?? s.regressions;
+  const totalImprovements = s.improvements + (s.hiddenImprovementsCount || 0);
+  const addedCount = Number.isFinite(s.addedCount) ? s.addedCount : (s.addedCases ?? 0);
   const missingCaseIds = Array.isArray(s.missingCaseIds) ? s.missingCaseIds : [];
   const removedCount = Number.isFinite(s.removedCount) ? s.removedCount : missingCaseIds.length;
   const inconclusiveCaseIds = Array.isArray(s.inconclusiveCaseIds) ? s.inconclusiveCaseIds : [];
@@ -1142,6 +1158,9 @@ function evaluateCiGate(diffResult, thresholds = {}) {
     summaryLabel: passed
       ? `PASS: ${totalRegressions} regressions <= ${maxRegressions}`
       : `FAIL: ${failures.join('; ')}`,
+    regressedCount: totalRegressions,
+    improvedCount: totalImprovements,
+    addedCount,
     removedCount,
     missingCaseIds,
     missingCaseIdsPreview: formatMissingIdsPreview(missingCaseIds, 20),
@@ -1152,7 +1171,8 @@ function evaluateCiGate(diffResult, thresholds = {}) {
       totalAvailableCases: s.totalAvailableCases,
       matchedCases: s.matchedCases,
       regressions: totalRegressions,
-      improvements: s.improvements + (s.hiddenImprovementsCount || 0),
+      improvements: totalImprovements,
+      addedCount,
       inconclusiveCount,
       inconclusiveCaseIds,
       removedCount,
@@ -1237,12 +1257,12 @@ function generatePrCommentMarkdown(diffResult, gate, options = {}) {
 
   const headlineParts = [
     pluralize(regCount, 'regression', 'regressions'),
-    pluralize(remCount, 'missing case', 'missing cases')
+    pluralize(remCount, 'missing case', 'missing cases'),
+    pluralize(impCount, 'improvement', 'improvements')
   ];
   if (incCount > 0) {
     headlineParts.push(`${incCount} inconclusive`);
   }
-  headlineParts.push(pluralize(impCount, 'improvement', 'improvements'));
 
   const lines = [
     `**EvalDiff CI Gate [${status}]** — **${headlineParts.join(' · ')}** (avg score delta: ${avgDeltaStr})`,

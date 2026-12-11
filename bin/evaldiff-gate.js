@@ -113,7 +113,7 @@ async function main() {
   if (opts.help || !opts.baseline || !opts.candidate) {
     console.log(
       [
-        'EvalDiff CI Regression Gate v0.4.2 (Zero Dependencies · 100% Local)',
+        'EvalDiff CI Regression Gate v0.4.3 (Zero Dependencies · 100% Local)',
         '',
         'Usage:',
         '  node bin/evaldiff-gate.js <baseline.jsonl> <candidate.jsonl> [options]',
@@ -176,6 +176,8 @@ async function main() {
       prCommentOutPath = path.resolve(opts.prComment);
       fs.writeFileSync(prCommentOutPath, prCommentMd + '\n', 'utf8');
       gate.prComment = { path: prCommentOutPath };
+    } else {
+      gate.prComment = { path: '-', markdown: prCommentMd };
     }
   }
 
@@ -183,10 +185,10 @@ async function main() {
     fs.writeFileSync(path.resolve(opts.jsonOut), JSON.stringify(gate, null, 2), 'utf8');
   }
 
-  if (opts.prComment === '-') {
-    console.log(prCommentMd);
-  } else if (opts.json) {
+  if (opts.json) {
     console.log(JSON.stringify(gate, null, 2));
+  } else if (opts.prComment === '-') {
+    console.log(prCommentMd);
   } else {
     console.log(formatHumanReport(diffResult, gate, htmlInfo, prCommentOutPath));
   }

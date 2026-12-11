@@ -735,7 +735,7 @@ test('11. v0.4.2 Tri-state inconclusive bucket (status=inconclusive/skipped or p
       [gateCli, baseFile, candFile, '--max-regressions', '0', '--max-removed', '0', '--pr-comment', '-'],
       { encoding: 'utf8' }
     );
-    assert.ok(prOut.includes('**EvalDiff CI Gate [PASS]** — **0 regressions · 0 missing cases · 3 inconclusive · 1 improvement** (avg score delta: +1.00)'));
+    assert.ok(prOut.includes('**EvalDiff CI Gate [PASS]** — **0 regressions · 0 missing cases · 1 improvement · 3 inconclusive** (avg score delta: +1.00)'));
     assert.ok(prOut.includes('- **Inconclusive:** `phx-001` — "Judge timed out before returning a verdict."'));
     assert.ok(prOut.includes('- **Inconclusive:** `phx-002` — "Insufficient context to score faithfully."'));
     assert.ok(prOut.includes('- **Inconclusive:** `phx-003`'));
@@ -752,6 +752,104 @@ test('11. v0.4.2 Tri-state inconclusive bucket (status=inconclusive/skipped or p
     assert.equal(gate.passed, true);
     assert.equal(gate.inconclusiveCount, 3);
     assert.deepEqual(gate.inconclusiveCaseIds, ['phx-001', 'phx-002', 'phx-003']);
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test('12. v0.4.3 Candidate-only inconclusive row (@DevAtzma scenario) enters inconclusive bucket instead of added', async () => {
+  const gateCli = path.join(__dirname, 'bin', 'evaldiff-gate.js');
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'evaldiff_v043_cand_inc_'));
+  const baseFile = path.join(tmpDir, 'base.jsonl');
+  const candFile = path.join(tmpDir, 'cand.jsonl');
+
+  try {
+    fs.writeFileSync(
+      baseFile,
+      JSON.stringify({ id: 'late_write', status: 'fail', passed: false, cli_exit: 1 }) + '\n',
+      'utf8'
+    );
+    fs.writeFileSync(
+      candFile,
+      [
+        JSON.stringify({ id: 'late_write', status: 'pass', passed: true, cli_exit: 0 }),
+        JSON.stringify({
+          id: 'missing_profile_control',
+          status: 'inconclusive',
+          passed: null,
+          reason: 'retrieval_coverage_not_established',
+          cli_exit: 4
+        })
+      ].join('\n') + '\n',
+      'utf8'
+    );
+
+    const diff = await compareEvalFiles(baseFile, candFile);
+    assert.equal(diff.summary.regressions, 0);
+    assert.equal(diff.summary.removedCount, 0);
+    assert.equal(diff.summary.improvements, 1);
+    assert.equal(diff.summary.inconclusiveCount, 1);
+    assert.equal(diff.summary.addedCases, 0);
+    assert.equal(diff.summary.addedCount, 0);
+    assert.deepEqual(diff.summary.inconclusiveCaseIds, ['missing_profile_control']);
+
+    const incCase = diff.cases.find((c) => c.id === 'missing_profile_control');
+    assert.ok(incCase);
+    assert.equal(incCase.status, 'inconclusive');
+    assert.equal(incCase.candidateOnly, true);
+    assert.equal(incCase.reason, 'retrieval_coverage_not_established');
+
+    // Standalone HTML report surfaces candidate-only inconclusive case + reason
+    const html = generateHtmlReport(diff);
+    assert.ok(html.includes('missing_profile_control'));
+    assert.ok(html.includes('INCONCLUSIVE'));
+    assert.ok(html.includes('retrieval_coverage_not_established'));
+
+    // 12a. Combined --pr-comment - --json
+    const jsonOut = execFileSync(
+      process.execPath,
+      [gateCli, baseFile, candFile, '--pr-comment', '-', '--json'],
+      { encoding: 'utf8' }
+    );
+    const gate = JSON.parse(jsonOut);
+    assert.equal(gate.passed, true);
+    assert.equal(gate.regressedCount, 0);
+    assert.equal(gate.removedCount, 0);
+    assert.equal(gate.improvedCount, 1);
+    assert.equal(gate.inconclusiveCount, 1);
+    assert.equal(gate.addedCount, 0);
+    assert.ok(gate.inconclusiveCaseIds.includes('missing_profile_control'));
+    assert.ok(gate.prComment && typeof gate.prComment.markdown === 'string');
+    assert.ok(gate.prComment.markdown.includes('0 regressions · 0 missing cases · 1 improvement · 1 inconclusive'));
+    assert.ok(gate.prComment.markdown.includes('missing_profile_control'));
+    assert.ok(gate.prComment.markdown.includes('retrieval_coverage_not_established'));
+
+    // 12b. Pure Markdown stdout mode: --pr-comment - (without --json)
+    const prOut = execFileSync(
+      process.execPath,
+      [gateCli, baseFile, candFile, '--pr-comment', '-'],
+      { encoding: 'utf8' }
+    );
+    assert.ok(prOut.includes('0 regressions · 0 missing cases · 1 improvement · 1 inconclusive'));
+    assert.ok(prOut.includes('missing_profile_control'));
+    assert.ok(prOut.includes('retrieval_coverage_not_established'));
+    assert.ok(!prOut.includes('undefined'));
+
+    // 12c. Normal non-inconclusive candidate-only row remains "added" (100% backward compatible)
+    const candWithAdded = path.join(tmpDir, 'cand_added.jsonl');
+    fs.writeFileSync(
+      candWithAdded,
+      fs.readFileSync(candFile, 'utf8') +
+        JSON.stringify({ id: 'brand_new_case', status: 'pass', passed: true }) + '\n',
+      'utf8'
+    );
+    const diff2 = await compareEvalFiles(baseFile, candWithAdded);
+    assert.equal(diff2.summary.addedCases, 1);
+    assert.equal(diff2.summary.addedCount, 1);
+    assert.equal(diff2.summary.inconclusiveCount, 1);
+    const addedCase = diff2.cases.find((c) => c.id === 'brand_new_case');
+    assert.equal(addedCase.status, 'added');
+    assert.equal(addedCase.candidateOnly, true);
   } finally {
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
