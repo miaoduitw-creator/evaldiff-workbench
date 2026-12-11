@@ -58,12 +58,23 @@ function parseArgs(argv) {
 
 function formatHumanReport(diffResult, gate, htmlInfo, prCommentPath) {
   const s = diffResult.summary;
+  const incPart = (gate.inconclusiveCount || 0) > 0 ? ` | ${gate.inconclusiveCount} inconclusive` : '';
   const lines = [
     `EvalDiff CI Regression Gate [${gate.status}]`,
     `Files: ${s.baselineFile} -> ${s.candidateFile}`,
-    `Cases: ${s.totalAvailableCases} total | ${s.matchedCases} matched | ${gate.metrics.regressions} regressions | ${gate.metrics.improvements} improvements | ${gate.removedCount} removed`,
+    `Cases: ${s.totalAvailableCases} total | ${s.matchedCases} matched | ${gate.metrics.regressions} regressions | ${gate.metrics.improvements} improvements${incPart} | ${gate.removedCount} removed`,
     `Avg Score Delta: ${s.avgScoreDelta !== null ? (s.avgScoreDelta > 0 ? '+' : '') + s.avgScoreDelta : 'N/A'} | Avg Latency Delta: ${s.avgLatencyDeltaMs !== null ? (s.avgLatencyDeltaMs > 0 ? '+' : '') + s.avgLatencyDeltaMs + 'ms' : 'N/A'}`
   ];
+
+  if ((gate.inconclusiveCount || 0) > 0) {
+    const shownInc = (gate.inconclusiveCaseIds || []).slice(0, 20).join(', ');
+    const restInc = (gate.inconclusiveCaseIds || []).length - 20;
+    lines.push(
+      restInc > 0
+        ? `Inconclusive case IDs (${gate.inconclusiveCount}): ${shownInc} ... and ${restInc} more`
+        : `Inconclusive case IDs (${gate.inconclusiveCount}): ${shownInc}`
+    );
+  }
 
   if (gate.removedCount > 0) {
     lines.push(formatMissingIdsPreview(gate.missingCaseIds, 20));
@@ -102,7 +113,7 @@ async function main() {
   if (opts.help || !opts.baseline || !opts.candidate) {
     console.log(
       [
-        'EvalDiff CI Regression Gate v0.4.1 (Zero Dependencies · 100% Local)',
+        'EvalDiff CI Regression Gate v0.4.2 (Zero Dependencies · 100% Local)',
         '',
         'Usage:',
         '  node bin/evaldiff-gate.js <baseline.jsonl> <candidate.jsonl> [options]',

@@ -1,0 +1,34 @@
+# Changelog
+
+All notable changes to **EvalDiff — JSONL, Promptfoo & LLM Eval Diff** are documented here.
+
+## [0.4.2] - 2026-12-11
+
+### Added
+- **Dedicated `inconclusive` tri-state bucket in diff engine, Webview & `--pr-comment`**: Rows marked `status: "inconclusive"` / `"skipped"` / `"abstained"` or `passed: null` (and not missing from candidate) are now tracked independently as `inconclusive` (`inconclusiveCount` & `inconclusiveCaseIds`), never miscounted as `pass` or `regression`, and surfaced in `--pr-comment` alongside their `reason` / `rationale` with zero raw prompt/output leakage.
+- Added `Inconclusive` filter tabs in both the VS Code / Cursor Webview and standalone offline HTML Audit Reports.
+
+### Changed
+- **Founding 20 `$19` One-Time & 30-Day Refund Clarity**: Unified all in-IDE upgrade cards, HTML preview modals, QuickPick dialogs, and CLI `--html-report` free preview banners to clearly state **$19 Founding 20 One-Time (was $29)**, **$99 Team (5 Seats) One-Time**, instant offline key, 30-day no-questions-asked refund, 100% local processing (zero prompt upload), and all `v0.x` updates forever.
+- **Anti-Bot Link Hygiene**: Routed static Markdown pricing links in `README.md` and `CHANGELOG.md` to [https://evaldiff.miaodui.workers.dev/#pricing](https://evaldiff.miaodui.workers.dev/#pricing) while keeping 1-click interactive checkout buttons inside the IDE.
+
+## [0.4.1] - 2026-12-08
+- Added privacy-safe `--pr-comment <output.md|->` CLI flag with automatic failure reason extraction (`reason`, `comment`, `rationale`, `explanation`, `judge_reason`, and Langfuse `scores[].comment`).
+
+## [0.4.0] - 2026-12-08
+- Added CLI `--html-report <output.html>` standalone interactive HTML audit reports (Free 10-case preview vs Pro unlimited via `EVALDIFF_LICENSE_KEY`).
+- Added subtle local-first micro-signature to Markdown PR Regression Badge.
+- Pinned `Polar-Version: 2026-10` header on Polar license activation and validation requests.
+
+## [0.3.1] - 2026-12-07
+- Added `--max-removed <N>` CI truncation guard and explicit `Missing case IDs` listing in CLI and `--json` output.
+- Added Langfuse JSONL export field auto-detection (`datasetItemId`, `itemId`, `traceId`, `observationId`, `value`, `scores[]`, `durationMs`, `expectedOutput`).
+
+## [0.3.0] - 2026-12-05
+- Added 1-click built-in 65-row Sample Diff Demo (`EvalDiff: Open Built-in Sample Diff Demo`), frosted-glass HTML Audit Report preview modal, zero-dependency `bin/evaldiff-gate.js` CI Regression Gate, and 50-row Free diff cutpoint with hidden regressions count.
+
+## [0.2.0] - 2026-11-29
+- Added Polar.sh one-time online activation + offline `globalState` caching (`EvalDiff: Activate Pro License Key` & `EvalDiff: License Status / Deactivate`).
+
+## [0.1.0] - 2026-11-28
+- Initial MIT open-source release on Open VSX: 100% local, strictly read-only anti-OOM streaming JSONL diff & single-file inspector.

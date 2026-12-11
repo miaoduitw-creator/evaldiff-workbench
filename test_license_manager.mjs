@@ -537,13 +537,13 @@ test('9. v0.4.0 CLI --html-report generates 10-case Free preview vs unlimited in
       { encoding: 'utf8', env: freeEnv }
     );
     assert.ok(freeOut.includes(CLI_HTML_PREVIEW_UPGRADE_NOTICE));
-    assert.ok(freeOut.includes('$19 one-time, was $29'));
+    assert.ok(freeOut.includes('$19 one-time'));
 
     const freeHtml = fs.readFileSync(freeHtmlPath, 'utf8');
     const freeRowCount = (freeHtml.match(/class="eval-row /g) || []).length;
     assert.equal(freeRowCount, 10, `Free HTML preview should have exactly 10 rows, got ${freeRowCount}`);
     assert.ok(freeHtml.includes('Free CI Preview (10 of 65 cases shown'));
-    assert.ok(freeHtml.includes('Founding 20 Early Adopter: $19 one-time, was $29'));
+    assert.ok(freeHtml.includes('$19 one-time'));
 
     // 9b. Pro mode (--html-report with EVALDIFF_LICENSE_KEY) -> all 65 rows + interactive controls + no preview cap banner
     const proEnv = { ...process.env, EVALDIFF_LICENSE_KEY: 'EVD-SOLO-AB12-CD34' };
@@ -665,6 +665,93 @@ test('10. v0.4.1 Amit mixed scenario: --pr-comment exposes flat-average regressi
     assert.ok(nrOut.includes('- **Top regression:** `clip-001` (`1 → 0`, `-1`)'));
     assert.ok(!nrOut.includes('undefined'));
     assert.ok(!nrOut.includes('SECRET'));
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test('11. v0.4.2 Tri-state inconclusive bucket (status=inconclusive/skipped or passed=null) never miscounts as pass or regression', async () => {
+  const gateCli = path.join(__dirname, 'bin', 'evaldiff-gate.js');
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'evaldiff_inconclusive_'));
+  const baseFile = path.join(tmpDir, 'base.jsonl');
+  const candFile = path.join(tmpDir, 'cand.jsonl');
+
+  try {
+    fs.writeFileSync(
+      baseFile,
+      [
+        JSON.stringify({ id: 'phx-001', input: 'SECRET_PROMPT_1', output: 'A', score: 1 }),
+        JSON.stringify({ id: 'phx-002', input: 'SECRET_PROMPT_2', output: 'B', score: 1 }),
+        JSON.stringify({ id: 'phx-003', input: 'SECRET_PROMPT_3', output: 'C', score: 1 }),
+        JSON.stringify({ id: 'phx-004', input: 'SECRET_PROMPT_4', output: 'D', score: 0 })
+      ].join('\n') + '\n',
+      'utf8'
+    );
+    fs.writeFileSync(
+      candFile,
+      [
+        JSON.stringify({
+          id: 'phx-001',
+          input: 'SECRET_PROMPT_1',
+          output: 'A2',
+          status: 'inconclusive',
+          reason: 'Judge timed out before returning a verdict.'
+        }),
+        JSON.stringify({
+          id: 'phx-002',
+          input: 'SECRET_PROMPT_2',
+          output: 'B2',
+          passed: null,
+          rationale: 'Insufficient context to score faithfully.'
+        }),
+        JSON.stringify({
+          id: 'phx-003',
+          input: 'SECRET_PROMPT_3',
+          output: 'C2',
+          status: 'skipped'
+        }),
+        JSON.stringify({
+          id: 'phx-004',
+          input: 'SECRET_PROMPT_4',
+          output: 'D2',
+          score: 1
+        })
+      ].join('\n') + '\n',
+      'utf8'
+    );
+
+    const diff = await compareEvalFiles(baseFile, candFile);
+    assert.equal(diff.summary.regressions, 0, 'Inconclusive cases must NOT be counted as regressions');
+    assert.equal(diff.summary.unchanged, 0, 'Inconclusive cases must NOT be counted as unchanged/pass');
+    assert.equal(diff.summary.improvements, 1);
+    assert.equal(diff.summary.inconclusiveCount, 3);
+    assert.deepEqual(diff.summary.inconclusiveCaseIds, ['phx-001', 'phx-002', 'phx-003']);
+    assert.equal(diff.summary.scoredMatched, 1, 'Only scored non-inconclusive rows affect avgScoreDelta');
+    assert.equal(diff.summary.avgScoreDelta, 1);
+
+    // CLI with --max-regressions 0 --max-removed 0 MUST PASS (exit 0) and list 3 inconclusive in --pr-comment
+    const prOut = execFileSync(
+      process.execPath,
+      [gateCli, baseFile, candFile, '--max-regressions', '0', '--max-removed', '0', '--pr-comment', '-'],
+      { encoding: 'utf8' }
+    );
+    assert.ok(prOut.includes('**EvalDiff CI Gate [PASS]** — **0 regressions · 0 missing cases · 3 inconclusive · 1 improvement** (avg score delta: +1.00)'));
+    assert.ok(prOut.includes('- **Inconclusive:** `phx-001` — "Judge timed out before returning a verdict."'));
+    assert.ok(prOut.includes('- **Inconclusive:** `phx-002` — "Insufficient context to score faithfully."'));
+    assert.ok(prOut.includes('- **Inconclusive:** `phx-003`'));
+    assert.ok(!prOut.includes('SECRET_PROMPT'), 'Inconclusive PR comment must never leak raw prompts');
+    assert.ok(!prOut.includes('undefined'), 'Must never print undefined');
+
+    // JSON mode includes inconclusiveCount & inconclusiveCaseIds
+    const jsonOut = execFileSync(
+      process.execPath,
+      [gateCli, baseFile, candFile, '--max-regressions', '0', '--max-removed', '0', '--json'],
+      { encoding: 'utf8' }
+    );
+    const gate = JSON.parse(jsonOut);
+    assert.equal(gate.passed, true);
+    assert.equal(gate.inconclusiveCount, 3);
+    assert.deepEqual(gate.inconclusiveCaseIds, ['phx-001', 'phx-002', 'phx-003']);
   } finally {
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }

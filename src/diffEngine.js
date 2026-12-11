@@ -198,6 +198,26 @@ function extractTokens(obj) {
   return null;
 }
 
+function isInconclusiveRaw(obj) {
+  if (!obj || typeof obj !== 'object') {
+    return false;
+  }
+  const statusKeys = ['status', 'label', 'result', 'verdict'];
+  const inconclusiveWords = new Set(['inconclusive', 'skipped', 'skip', 'abstained', 'indeterminate']);
+  for (const key of statusKeys) {
+    if (typeof obj[key] === 'string' && inconclusiveWords.has(obj[key].trim().toLowerCase())) {
+      return true;
+    }
+  }
+  const nullablePassKeys = ['passed', 'pass', 'is_pass'];
+  for (const key of nullablePassKeys) {
+    if (Object.prototype.hasOwnProperty.call(obj, key) && obj[key] === null) {
+      return true;
+    }
+  }
+  return false;
+}
+
 function normalizeRecord(raw, lineNumber, maxFieldChars = DEFAULTS.maxFieldChars) {
   const rawId = pickFirst(raw, [
     'id',
@@ -227,6 +247,7 @@ function normalizeRecord(raw, lineNumber, maxFieldChars = DEFAULTS.maxFieldChars
   const expectedRes = stringifyField(expectedVal, maxFieldChars);
 
   const score = extractScore(raw);
+  const inconclusive = isInconclusiveRaw(raw);
   const reason = extractReason(raw);
   const latencyMs = extractNumber(raw, ['latency_ms', 'latencyMs', 'duration_ms', 'durationMs', 'elapsed_ms', 'latency']);
   const tokens = extractTokens(raw);
@@ -238,7 +259,8 @@ function normalizeRecord(raw, lineNumber, maxFieldChars = DEFAULTS.maxFieldChars
     prompt: promptRes.text,
     output: outputRes.text,
     expected: expectedRes.text,
-    score,
+    score: inconclusive ? null : score,
+    inconclusive,
     reason,
     latencyMs,
     tokens,
@@ -472,6 +494,9 @@ function classifyStatus(baseRec, candRec, threshold) {
   if (baseRec && !candRec) {
     return { status: 'removed', scoreDelta: null };
   }
+  if (candRec.inconclusive || baseRec.inconclusive) {
+    return { status: 'inconclusive', scoreDelta: null };
+  }
   if (baseRec.score === null || candRec.score === null) {
     return { status: 'unscored', scoreDelta: null };
   }
@@ -531,20 +556,27 @@ async function compareEvalFiles(baselinePath, candidatePath, options = {}) {
   const hiddenIds = freeTierCapped ? orderedIds.slice(maxCases) : [];
 
   const missingCaseIds = [];
+  const inconclusiveCaseIds = [];
   for (const oid of orderedIds) {
-    if (baseMap.has(oid) && !candMap.has(oid)) {
+    const ob = baseMap.get(oid) || null;
+    const oc = candMap.get(oid) || null;
+    if (ob && !oc) {
       missingCaseIds.push(oid);
+    } else if (ob && oc && (ob.inconclusive || oc.inconclusive)) {
+      inconclusiveCaseIds.push(oid);
     }
   }
 
   let hiddenRegressionsCount = 0;
   let hiddenImprovementsCount = 0;
+  let hiddenInconclusiveCount = 0;
   for (const hid of hiddenIds) {
     const hb = baseMap.get(hid) || null;
     const hc = candMap.get(hid) || null;
     const hStatus = classifyStatus(hb, hc, threshold).status;
     if (hStatus === 'regression') hiddenRegressionsCount += 1;
     else if (hStatus === 'improvement') hiddenImprovementsCount += 1;
+    else if (hStatus === 'inconclusive') hiddenInconclusiveCount += 1;
   }
 
   const cases = [];
@@ -553,6 +585,7 @@ async function compareEvalFiles(baselinePath, candidatePath, options = {}) {
   let removedCases = 0;
   let improvements = 0;
   let regressions = 0;
+  let inconclusive = 0;
   let unchanged = 0;
   let unscored = 0;
 
@@ -583,10 +616,11 @@ async function compareEvalFiles(baselinePath, candidatePath, options = {}) {
       matchedCases += 1;
       if (status === 'improvement') improvements += 1;
       else if (status === 'regression') regressions += 1;
+      else if (status === 'inconclusive') inconclusive += 1;
       else if (status === 'unchanged') unchanged += 1;
       else unscored += 1;
 
-      if (baseRec.score !== null && candRec.score !== null) {
+      if (status !== 'inconclusive' && baseRec.score !== null && candRec.score !== null) {
         scoredMatched += 1;
         baseScoreSum += baseRec.score;
         candScoreSum += candRec.score;
@@ -654,6 +688,7 @@ async function compareEvalFiles(baselinePath, candidatePath, options = {}) {
     hiddenCasesCount: Math.max(0, totalAvailableCases - cases.length),
     hiddenRegressionsCount,
     hiddenImprovementsCount,
+    hiddenInconclusiveCount,
     totalRegressionsAll: regressions + hiddenRegressionsCount,
     freeTierCapped,
     matchedCases,
@@ -662,6 +697,9 @@ async function compareEvalFiles(baselinePath, candidatePath, options = {}) {
     removedCases,
     removedCount: missingCaseIds.length,
     missingCaseIds,
+    inconclusive,
+    inconclusiveCount: inconclusiveCaseIds.length,
+    inconclusiveCaseIds,
     improvements,
     regressions,
     unchanged,
@@ -699,10 +737,11 @@ async function compareEvalFiles(baselinePath, candidatePath, options = {}) {
 const STATUS_PRIORITY = Object.freeze({
   regression: 0,
   removed: 1,
-  added: 2,
-  improvement: 3,
-  unchanged: 4,
-  unscored: 5
+  inconclusive: 2,
+  added: 3,
+  improvement: 4,
+  unchanged: 5,
+  unscored: 6
 });
 
 /**
@@ -800,7 +839,7 @@ function renderDiffSegmentsHtml(segments) {
 }
 
 const CLI_HTML_PREVIEW_UPGRADE_NOTICE =
-  'Preview limited to 10 cases. Unlock full unlimited CI HTML audit reports (Founding 20 Early Adopter: $19 one-time, was $29 — no subscription): https://evaldiff.miaodui.workers.dev/#pricing';
+  'Preview limited to 10 cases. Unlock unlimited CI HTML audit reports — Founding 20: $19 one-time (was $29, limited to first 20 seats) or $99 Team (5 Seats) one-time · Instant offline key · 30-day no-questions-asked refund · 100% local (zero prompt upload) · All v0.x updates forever: https://evaldiff.miaodui.workers.dev/#pricing';
 
 /**
  * Generates a standalone, XSS-safe, interactive offline HTML Regression Audit Report.
@@ -895,6 +934,7 @@ function generateHtmlReport(diffResult, reviews = {}, options = {}) {
     .badge-unchanged { background: rgba(148,163,184,0.2); color: #cbd5e1; }
     .badge-added { background: rgba(56,189,248,0.2); color: #7dd3fc; }
     .badge-removed { background: rgba(251,191,36,0.2); color: #fde68a; }
+    .badge-inconclusive { background: rgba(192,132,252,0.22); color: #e9d5ff; }
     .badge-unscored { background: rgba(148,163,184,0.15); color: #94a3b8; }
     .diff-add { background: rgba(34,197,94,0.28); text-decoration: none; padding: 0 2px; border-radius: 2px; }
     .diff-del { background: rgba(239,68,68,0.28); text-decoration: line-through; padding: 0 2px; border-radius: 2px; }
@@ -913,7 +953,7 @@ function generateHtmlReport(diffResult, reviews = {}, options = {}) {
 </head>
 <body>
   <h1>${escapeHtml(title)}</h1>
-  <div class="meta">Generated 100% locally by EvalDiff v0.4.0 · ${escapeHtml(generatedAt)} · Zero Prompt Uploads · Read-Only Analysis</div>
+  <div class="meta">Generated 100% locally by EvalDiff v0.4.2 · ${escapeHtml(generatedAt)} · Zero Prompt Uploads · Read-Only Analysis</div>
   ${ciBannerHtml}
   ${previewBannerHtml}
   ${missingBannerHtml}
@@ -921,6 +961,7 @@ function generateHtmlReport(diffResult, reviews = {}, options = {}) {
     <div class="kpi"><div class="kpi-label">Total Cases</div><div class="kpi-val">${s.totalAvailableCases ?? s.totalCases}</div></div>
     <div class="kpi"><div class="kpi-label">Regressions</div><div class="kpi-val neg">${s.totalRegressionsAll ?? s.regressions} (${round(s.regressionRate * 100, 1)}%)</div></div>
     <div class="kpi"><div class="kpi-label">Improvements</div><div class="kpi-val pos">${s.improvements} (${round(s.winRate * 100, 1)}%)</div></div>
+    <div class="kpi"><div class="kpi-label">Inconclusive</div><div class="kpi-val">${s.inconclusiveCount ?? s.inconclusive ?? 0}</div></div>
     <div class="kpi"><div class="kpi-label">Removed Cases</div><div class="kpi-val ${(s.removedCount || 0) > 0 ? 'warn' : ''}">${s.removedCount ?? s.removedCases ?? 0}</div></div>
     <div class="kpi"><div class="kpi-label">Avg Score Δ</div><div class="kpi-val ${(s.avgScoreDelta ?? 0) < 0 ? 'neg' : 'pos'}">${s.avgScoreDelta !== null ? (s.avgScoreDelta > 0 ? '+' : '') + s.avgScoreDelta : 'N/A'}</div></div>
     <div class="kpi"><div class="kpi-label">Avg Latency Δ</div><div class="kpi-val">${s.avgLatencyDeltaMs !== null ? (s.avgLatencyDeltaMs > 0 ? '+' : '') + s.avgLatencyDeltaMs + ' ms' : 'N/A'}</div></div>
@@ -929,6 +970,7 @@ function generateHtmlReport(diffResult, reviews = {}, options = {}) {
   <div class="toolbar">
     <button type="button" class="fbtn active" data-filter="all">All (${renderedCases.length})</button>
     <button type="button" class="fbtn" data-filter="regression">Regressions</button>
+    <button type="button" class="fbtn" data-filter="inconclusive">Inconclusive</button>
     <button type="button" class="fbtn" data-filter="improvement">Improvements</button>
     <button type="button" class="fbtn" data-filter="removed">Removed</button>
     <button type="button" class="fbtn" data-filter="unchanged">Unchanged</button>
@@ -1073,6 +1115,8 @@ function evaluateCiGate(diffResult, thresholds = {}) {
   const totalRegressions = s.totalRegressionsAll ?? s.regressions;
   const missingCaseIds = Array.isArray(s.missingCaseIds) ? s.missingCaseIds : [];
   const removedCount = Number.isFinite(s.removedCount) ? s.removedCount : missingCaseIds.length;
+  const inconclusiveCaseIds = Array.isArray(s.inconclusiveCaseIds) ? s.inconclusiveCaseIds : [];
+  const inconclusiveCount = Number.isFinite(s.inconclusiveCount) ? s.inconclusiveCount : inconclusiveCaseIds.length;
   const failures = [];
   const warnings = [];
 
@@ -1101,12 +1145,16 @@ function evaluateCiGate(diffResult, thresholds = {}) {
     removedCount,
     missingCaseIds,
     missingCaseIdsPreview: formatMissingIdsPreview(missingCaseIds, 20),
+    inconclusiveCount,
+    inconclusiveCaseIds,
     thresholds: { maxRegressions, maxScoreDrop, maxRemoved },
     metrics: {
       totalAvailableCases: s.totalAvailableCases,
       matchedCases: s.matchedCases,
       regressions: totalRegressions,
       improvements: s.improvements + (s.hiddenImprovementsCount || 0),
+      inconclusiveCount,
+      inconclusiveCaseIds,
       removedCount,
       missingCaseIds,
       avgScoreDelta: s.avgScoreDelta,
@@ -1178,15 +1226,26 @@ function formatAvgDelta(val) {
 function generatePrCommentMarkdown(diffResult, gate, options = {}) {
   const s = diffResult.summary;
   const maxListedRegressions = options.maxListedRegressions ?? 3;
+  const maxListedInconclusive = options.maxListedInconclusive ?? 3;
   const regCount = gate ? gate.metrics.regressions : (s.totalRegressionsAll ?? s.regressions);
   const impCount = gate ? gate.metrics.improvements : (s.improvements + (s.hiddenImprovementsCount || 0));
   const remCount = gate ? gate.removedCount : (s.removedCount ?? s.removedCases ?? 0);
+  const incCount = gate ? (gate.inconclusiveCount ?? 0) : (s.inconclusiveCount ?? s.inconclusive ?? 0);
   const missingIds = gate ? (gate.missingCaseIds || []) : (s.missingCaseIds || []);
   const status = gate ? gate.status : (regCount > 0 ? 'FAIL' : 'PASS');
   const avgDeltaStr = formatAvgDelta(s.avgScoreDelta);
 
+  const headlineParts = [
+    pluralize(regCount, 'regression', 'regressions'),
+    pluralize(remCount, 'missing case', 'missing cases')
+  ];
+  if (incCount > 0) {
+    headlineParts.push(`${incCount} inconclusive`);
+  }
+  headlineParts.push(pluralize(impCount, 'improvement', 'improvements'));
+
   const lines = [
-    `**EvalDiff CI Gate [${status}]** — **${pluralize(regCount, 'regression', 'regressions')} · ${pluralize(remCount, 'missing case', 'missing cases')} · ${pluralize(impCount, 'improvement', 'improvements')}** (avg score delta: ${avgDeltaStr})`,
+    `**EvalDiff CI Gate [${status}]** — **${headlineParts.join(' · ')}** (avg score delta: ${avgDeltaStr})`,
     ''
   ];
 
@@ -1208,6 +1267,22 @@ function generatePrCommentMarkdown(diffResult, gate, options = {}) {
     const extraReg = Math.max(0, regCount - listed.length);
     if (extraReg > 0) {
       lines.push(`- _+${pluralize(extraReg, 'more regression', 'more regressions')} omitted for brevity_`);
+    }
+  }
+
+  if (incCount > 0) {
+    const inconclusives = diffResult.cases
+      .filter((c) => c.status === 'inconclusive')
+      .sort((a, b) => a.id.localeCompare(b.id, undefined, { numeric: true }));
+    const listedInc = inconclusives.slice(0, maxListedInconclusive);
+    listedInc.forEach((c) => {
+      const reasonText = c.candidateReason || c.baselineReason || null;
+      const reasonPart = reasonText ? ` — "${reasonText}"` : '';
+      lines.push(`- **Inconclusive:** \`${c.id}\`${reasonPart}`);
+    });
+    const extraInc = Math.max(0, incCount - listedInc.length);
+    if (extraInc > 0) {
+      lines.push(`- _+${extraInc} more inconclusive omitted for brevity_`);
     }
   }
 
@@ -1263,6 +1338,7 @@ module.exports = {
   round,
   escapeHtml,
   extractReason,
+  isInconclusiveRaw,
   normalizeRecord,
   streamParseJsonl,
   computeWordDiff,
