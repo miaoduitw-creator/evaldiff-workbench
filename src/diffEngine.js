@@ -850,7 +850,7 @@ function renderDiffSegmentsHtml(segments) {
 }
 
 const CLI_HTML_PREVIEW_UPGRADE_NOTICE =
-  'Preview limited to 10 cases. Unlock unlimited CI HTML audit reports — Founding 20: $19 one-time (was $29, limited to first 20 seats) or $99 Team (5 Seats) one-time · Instant offline key · 30-day no-questions-asked refund · 100% local (zero prompt upload) · All v0.x updates forever: https://evaldiff.miaodui.workers.dev/#pricing';
+  'Preview limited to 10 cases. Live 120-row Pro demo: https://evaldiff.miaodui.workers.dev/pro-report-demo.html · Unlock unlimited CI HTML audit reports — Founding 20: $19 one-time (was $29, limited to first 20 seats) or $99 Team (5 Seats) one-time · Instant offline key · 30-day no-questions-asked refund · 100% local (zero prompt upload) · All v0.x updates forever: https://evaldiff.miaodui.workers.dev/#pricing';
 
 /**
  * Generates a standalone, XSS-safe, interactive offline HTML Regression Audit Report.
@@ -885,7 +885,7 @@ function generateHtmlReport(diffResult, reviews = {}, options = {}) {
     : '';
 
   const previewBannerHtml = previewLimit !== null
-    ? `<div class="preview-banner"><strong>Free CI Preview (${renderedCases.length} of ${sortedCases.length} cases shown${remainingHidden > 0 ? ` · ${remainingHidden} more hidden` : ''})</strong> — ${escapeHtml(CLI_HTML_PREVIEW_UPGRADE_NOTICE)} <a href="https://evaldiff.miaodui.workers.dev/#pricing" target="_blank" rel="noopener">Unlock Founding 20 ($19 One-Time)</a></div>`
+    ? `<div class="preview-banner"><strong>Free CI Preview (${renderedCases.length} of ${sortedCases.length} cases shown${remainingHidden > 0 ? ` · ${remainingHidden} more hidden` : ''})</strong> — ${escapeHtml(CLI_HTML_PREVIEW_UPGRADE_NOTICE)} <a href="https://evaldiff.miaodui.workers.dev/pro-report-demo.html" target="_blank" rel="noopener">🔍 Preview 120-Row Pro Report</a> · <a href="https://evaldiff.miaodui.workers.dev/#pricing" target="_blank" rel="noopener">Unlock Founding 20 ($19 One-Time)</a></div>`
     : '';
 
   const missingIds = Array.isArray(s.missingCaseIds) ? s.missingCaseIds : [];
@@ -967,7 +967,7 @@ function generateHtmlReport(diffResult, reviews = {}, options = {}) {
 </head>
 <body>
   <h1>${escapeHtml(title)}</h1>
-  <div class="meta">Generated 100% locally by EvalDiff v0.4.3 · ${escapeHtml(generatedAt)} · Zero Prompt Uploads · Read-Only Analysis</div>
+  <div class="meta">Generated 100% locally by EvalDiff v0.4.4 · ${escapeHtml(generatedAt)} · Zero Prompt Uploads · Read-Only Analysis</div>
   ${ciBannerHtml}
   ${previewBannerHtml}
   ${missingBannerHtml}
@@ -1007,7 +1007,7 @@ function generateHtmlReport(diffResult, reviews = {}, options = {}) {
       ${rowsHtml}
     </tbody>
   </table>
-  <div class="foot">Diffed 100% locally with <a href="https://evaldiff.miaodui.workers.dev/" target="_blank" rel="noopener">EvalDiff</a> (zero prompt uploads).</div>
+  <div class="foot">Diffed 100% locally with <a href="https://evaldiff.miaodui.workers.dev/" target="_blank" rel="noopener">EvalDiff</a> (zero prompt uploads).${previewLimit !== null ? ' · <a href="https://evaldiff.miaodui.workers.dev/pro-report-demo.html" target="_blank" rel="noopener">🔍 Preview 120-Row Pro Report</a> · <a href="https://github.com/miaoduitw-creator/evaldiff-workbench" target="_blank" rel="noopener">⭐ Star on GitHub</a>' : ''}</div>
   <script>
     (function () {
       var activeFilter = 'all';

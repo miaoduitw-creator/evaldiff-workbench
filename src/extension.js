@@ -428,6 +428,10 @@ async function openDiffWorkbench(context, baselinePath, candidatePath, titlePref
     } else if (msg.type === 'unlockPro') {
       const targetUrl = msg.tier === 'team' ? curState.polarTeamCheckoutUrl : curState.polarCheckoutUrl;
       vscode.env.openExternal(vscode.Uri.parse(targetUrl));
+    } else if (msg.type === 'openProDemo') {
+      vscode.env.openExternal(vscode.Uri.parse('https://evaldiff.miaodui.workers.dev/pro-report-demo.html'));
+    } else if (msg.type === 'openGithubStar') {
+      vscode.env.openExternal(vscode.Uri.parse('https://github.com/miaoduitw-creator/evaldiff-workbench'));
     } else if (msg.type === 'activateLicense') {
       await activateLicenseFlow(context);
     } else if (msg.type === 'manageLicense') {
@@ -563,7 +567,7 @@ function buildDiffWebviewHtml(isPro, tierLabel) {
     <div>
       <div class="title-row">
         <span class="title">EvalDiff — AI Eval Regression Workbench</span>
-        <span class="tier-pill">v0.4.3 · ${safeTier}</span>
+        <span class="tier-pill">v0.4.4 · ${safeTier}</span>
         <span class="privacy-pill">100% Local JSONL · Zero Prompt Uploads</span>
       </div>
       <div class="subtitle" id="filesSubtitle">Loading read-only streaming diff...</div>
@@ -582,6 +586,7 @@ function buildDiffWebviewHtml(isPro, tierLabel) {
       <strong>100% Local (Zero Prompt Upload)</strong> · Free tier previews up to 50 rows; Founding 20 Pro is $19 one-time (was $29) · Instant offline key · 30-day no-questions-asked refund · All v0.x updates forever.
     </div>
     <div style="display:flex; gap:8px; flex-wrap:wrap;">
+      <button class="btn" id="btnBannerProDemo">🔍 Preview 120-Row Pro Report</button>
       <button class="btn" id="btnActivateKeyBanner">Activate License Key</button>
       <button class="btn btn-primary" id="btnUnlockPro">Founding 20: $19 One-Time (was $29)</button>
       <button class="btn" id="btnUnlockTeam">Team 5 Seats ($99 One-Time)</button>
@@ -624,6 +629,7 @@ function buildDiffWebviewHtml(isPro, tierLabel) {
       </div>
     </div>
     <div style="display:flex; gap:8px; flex-wrap:wrap;">
+      <button class="btn" id="btnLockedProDemo">🔍 Preview 120-Row Pro Report</button>
       <button class="btn" id="btnLockedActivate">Activate License Key</button>
       <button class="btn btn-primary" id="btnLockedBuySolo">Unlock Solo Pro — $19 Founding 20</button>
       <button class="btn" id="btnLockedBuyTeam">Team 5 Seats ($99 One-Time)</button>
@@ -631,7 +637,10 @@ function buildDiffWebviewHtml(isPro, tierLabel) {
   </div>
 
   <div class="pager">
-    <div id="pagerInfo">Page 1 / 1</div>
+    <div style="display:flex; align-items:center; gap:12px; flex-wrap:wrap;">
+      <span id="pagerInfo">Page 1 / 1</span>
+      <button class="btn" id="btnStarGithub" title="Support EvalDiff MIT Core on GitHub" style="opacity:0.85;">⭐ Star on GitHub</button>
+    </div>
     <div style="display:flex; gap:8px;">
       <button class="btn" id="btnPrev">← Prev Page</button>
       <button class="btn" id="btnNext">Next Page →</button>
@@ -668,6 +677,7 @@ function buildDiffWebviewHtml(isPro, tierLabel) {
           </div>
           <div style="display:flex;gap:8px;flex-wrap:wrap;justify-content:center;">
             <button class="btn btn-primary" id="btnModalBuySolo">Unlock Solo Pro — $19 Founding 20</button>
+            <button class="btn" id="btnModalProDemo">🔍 Preview 120-Row Pro Report</button>
             <button class="btn" id="btnModalBuyTeam">Team 5 Seats ($99 One-Time)</button>
             <button class="btn" id="btnModalActivate">I Have a License Key</button>
           </div>
@@ -749,10 +759,13 @@ function buildDiffWebviewHtml(isPro, tierLabel) {
     });
     document.getElementById('btnUnlockPro').addEventListener('click', () => vscode.postMessage({ type: 'unlockPro', tier: 'solo' }));
     document.getElementById('btnUnlockTeam').addEventListener('click', () => vscode.postMessage({ type: 'unlockPro', tier: 'team' }));
+    document.getElementById('btnBannerProDemo').addEventListener('click', () => vscode.postMessage({ type: 'openProDemo' }));
     document.getElementById('btnActivateKeyBanner').addEventListener('click', () => vscode.postMessage({ type: 'activateLicense' }));
+    document.getElementById('btnLockedProDemo').addEventListener('click', () => vscode.postMessage({ type: 'openProDemo' }));
     document.getElementById('btnLockedBuySolo').addEventListener('click', () => vscode.postMessage({ type: 'unlockPro', tier: 'solo' }));
     document.getElementById('btnLockedBuyTeam').addEventListener('click', () => vscode.postMessage({ type: 'unlockPro', tier: 'team' }));
     document.getElementById('btnLockedActivate').addEventListener('click', () => vscode.postMessage({ type: 'activateLicense' }));
+    document.getElementById('btnStarGithub').addEventListener('click', () => vscode.postMessage({ type: 'openGithubStar' }));
     document.getElementById('btnLicense').addEventListener('click', () => vscode.postMessage({ type: 'manageLicense' }));
     document.getElementById('btnExportHtml').addEventListener('click', () => vscode.postMessage({ type: 'exportReport', format: 'html' }));
     document.getElementById('btnExportCsv').addEventListener('click', () => vscode.postMessage({ type: 'exportReport', format: 'csv' }));
@@ -761,6 +774,7 @@ function buildDiffWebviewHtml(isPro, tierLabel) {
       document.getElementById('previewModal').classList.remove('open');
     });
     document.getElementById('btnModalBuySolo').addEventListener('click', () => vscode.postMessage({ type: 'unlockPro', tier: 'solo' }));
+    document.getElementById('btnModalProDemo').addEventListener('click', () => vscode.postMessage({ type: 'openProDemo' }));
     document.getElementById('btnModalBuyTeam').addEventListener('click', () => vscode.postMessage({ type: 'unlockPro', tier: 'team' }));
     document.getElementById('btnModalActivate').addEventListener('click', () => {
       document.getElementById('previewModal').classList.remove('open');

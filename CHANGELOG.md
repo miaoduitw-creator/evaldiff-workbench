@@ -2,6 +2,12 @@
 
 All notable changes to **EvalDiff — JSONL, Promptfoo & LLM Eval Diff** are documented here.
 
+## [0.4.4] - 2026-12-13
+
+### Added
+- **1-Click Live 120-Row Pro HTML Report Preview**: Added a secondary `Preview 120-Row Pro Report` button across the IDE 50-row Free banner, locked footer card, frosted-glass HTML preview modal, and CLI `--html-report` Free preview banner/footer linking directly to [https://evaldiff.miaodui.workers.dev/pro-report-demo.html](https://evaldiff.miaodui.workers.dev/pro-report-demo.html) so engineers can inspect a full interactive Pro artifact before upgrading.
+- **Non-Intrusive GitHub Star Link**: Added a subtle `Star on GitHub` button in the Webview pager bar (and CLI Free HTML preview footer) with zero popups or interruptions.
+
 ## [0.4.3] - 2026-12-11
 
 ### Fixed

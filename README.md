@@ -5,11 +5,12 @@
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](./LICENSE)
 [![Zero Runtime Dependencies](https://img.shields.io/badge/Runtime%20Deps-0-brightgreen.svg)](./package.json)
 
-> **Trusted by 925+ AI Engineers on Open VSX (`miaodui` Verified Publisher). Spot LLM eval regressions in seconds — 100% locally inside Cursor, Windsurf, Kiro, Trae, Antigravity, VSCodium, and VS Code. Strictly Read-Only. Anti-OOM Streaming. Zero Prompt Uploads.**
+> **Trusted by 1,040+ AI Engineers (1,040+ installs on Open VSX · `miaodui` Verified Publisher). Spot LLM eval regressions in seconds — 100% locally inside Cursor, Windsurf, Kiro, Trae, Antigravity, VSCodium, and VS Code. Strictly Read-Only. Anti-OOM Streaming. Zero Prompt Uploads.**
 
 ![EvalDiff IDE Regression Workbench](media/evaldiff-ide-diff.png)
 
-**Official Website, 5-Second Browser Sandbox & Pricing:** [https://evaldiff.miaodui.workers.dev/](https://evaldiff.miaodui.workers.dev/)
+- **5-Second Zero-Upload Browser Sandbox:** [https://evaldiff.miaodui.workers.dev/](https://evaldiff.miaodui.workers.dev/)
+- **🔍 Live 120-Row Pro HTML Report Demo:** [https://evaldiff.miaodui.workers.dev/pro-report-demo.html](https://evaldiff.miaodui.workers.dev/pro-report-demo.html)
 
 ---
 
@@ -17,13 +18,13 @@
 
 With **OpenAI Hosted Evals sunset on November 30, 2026**, teams running Promptfoo, **Langfuse**, **Arize Phoenix**, Inspect AI, DeepEval, `lm-evaluation-harness`, or custom Python harnesses need a fast, zero-cloud way to compare baseline vs. candidate `.jsonl` runs without uploading sensitive prompts to another SaaS dashboard.
 
-**EvalDiff (`v0.4.3`)** runs **100% locally** inside your editor, streams 50MB–200MB files safely without OOM crashes, and ships a zero-dependency CI Regression Gate (`--max-removed 0` + privacy-safe `--pr-comment` with dedicated **`inconclusive`** tri-state bucket for both matched and candidate-only cases + `--html-report` standalone interactive HTML audit reports).
+**EvalDiff (`v0.4.4`)** runs **100% locally** inside your editor, streams 50MB–200MB files safely without OOM crashes, and ships a zero-dependency CI Regression Gate (`--max-removed 0` + privacy-safe `--pr-comment` with dedicated **`inconclusive`** tri-state bucket for both matched and candidate-only cases + `--html-report` standalone interactive HTML audit reports).
 
 ![EvalDiff Offline HTML Regression Audit Report](media/evaldiff-html-report.png)
 
 ---
 
-## Works Natively Across Modern AI IDEs (925+ Open VSX Installs)
+## Works Natively Across Modern AI IDEs (1,040+ installs on Open VSX)
 
 - **Cursor / Windsurf / Kiro / Trae / Antigravity / VSCodium** (Verified Publisher `miaodui` on Open VSX):
   [Install One-Click on Open VSX](https://open-vsx.org/extension/miaodui/evaldiff-workbench)

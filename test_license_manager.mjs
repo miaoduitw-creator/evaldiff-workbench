@@ -538,12 +538,15 @@ test('9. v0.4.0 CLI --html-report generates 10-case Free preview vs unlimited in
     );
     assert.ok(freeOut.includes(CLI_HTML_PREVIEW_UPGRADE_NOTICE));
     assert.ok(freeOut.includes('$19 one-time'));
+    assert.ok(freeOut.includes('https://evaldiff.miaodui.workers.dev/pro-report-demo.html'));
 
     const freeHtml = fs.readFileSync(freeHtmlPath, 'utf8');
     const freeRowCount = (freeHtml.match(/class="eval-row /g) || []).length;
     assert.equal(freeRowCount, 10, `Free HTML preview should have exactly 10 rows, got ${freeRowCount}`);
     assert.ok(freeHtml.includes('Free CI Preview (10 of 65 cases shown'));
     assert.ok(freeHtml.includes('$19 one-time'));
+    assert.ok(freeHtml.includes('https://evaldiff.miaodui.workers.dev/pro-report-demo.html'));
+    assert.ok(freeHtml.includes('Preview 120-Row Pro Report'));
 
     // 9b. Pro mode (--html-report with EVALDIFF_LICENSE_KEY) -> all 65 rows + interactive controls + no preview cap banner
     const proEnv = { ...process.env, EVALDIFF_LICENSE_KEY: 'EVD-SOLO-AB12-CD34' };
