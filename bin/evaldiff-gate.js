@@ -113,9 +113,10 @@ async function main() {
   if (opts.help || !opts.baseline || !opts.candidate) {
     console.log(
       [
-        'EvalDiff CI Regression Gate v0.4.4 (Zero Dependencies · 100% Local)',
+        'EvalDiff CI Regression Gate v0.5.0 (Zero Dependencies · 100% Local)',
         '',
         'Usage:',
+        '  npx evaldiff-gate <baseline.jsonl> <candidate.jsonl> [options]',
         '  node bin/evaldiff-gate.js <baseline.jsonl> <candidate.jsonl> [options]',
         '',
         'Options:',

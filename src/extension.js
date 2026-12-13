@@ -6,6 +6,7 @@ const os = require('os');
 const path = require('path');
 const crypto = require('crypto');
 const {
+  FREE_ROW_LIMIT,
   DEFAULTS,
   escapeHtml,
   streamParseJsonl,
@@ -40,7 +41,7 @@ function getRuntimeState(context) {
     maxFileSizeMB: cfg.get('maxFileSizeMB', DEFAULTS.maxFileSizeMB),
     maxBufferedBytes: cfg.get('maxBufferedMB', 64) * 1024 * 1024,
     scoreRegressionThreshold: cfg.get('scoreRegressionThreshold', DEFAULTS.scoreRegressionThreshold),
-    freeDiffRowLimit: Math.min(50, cfg.get('freeDiffRowLimit', DEFAULTS.freeDiffRowLimit)),
+    freeDiffRowLimit: Math.min(FREE_ROW_LIMIT, cfg.get('freeDiffRowLimit', FREE_ROW_LIMIT)),
     ciGateMaxRegressions: cfg.get('ciGateMaxRegressions', 0),
     ciGateMaxScoreDrop: cfg.get('ciGateMaxScoreDrop', 0.02),
     ciGateMaxRemoved: cfg.get('ciGateMaxRemoved', 0),
@@ -143,12 +144,12 @@ async function activateLicenseFlow(context) {
     const choice = await vscode.window.showErrorMessage(
       `EvalDiff License Activation Failed: ${result.error}`,
       'Try Again',
-      'Get Solo Pro ($19 Founding 20)'
+      'Get Solo Pro ($9 First-10)'
     );
     if (choice === 'Try Again') {
       return activateLicenseFlow(context);
     }
-    if (choice === 'Get Solo Pro ($19 Founding 20)') {
+    if (choice === 'Get Solo Pro ($9 First-10)') {
       vscode.env.openExternal(vscode.Uri.parse(state.polarCheckoutUrl));
     }
     return false;
@@ -167,12 +168,12 @@ async function manageLicenseFlow(context) {
   if (!state.isPro) {
     const title = state.licenseExpired
       ? 'EvalDiff License Expired (Free Mode Active)'
-      : 'EvalDiff Free Tier (50-row diff preview · 100% Local)';
+      : 'EvalDiff Free Tier (20-row diff preview · 100% Local)';
     const pick = await vscode.window.showQuickPick(
       [
         { label: '$(key) Activate Pro License Key', action: 'activate', detail: 'Validates once online via Polar.sh, then caches offline' },
-        { label: '$(rocket) Unlock Solo Pro — $19 Founding 20 One-Time (was $29)', action: 'buySolo', detail: 'Instant offline key · 30-day no-questions-asked refund · 100% local (zero prompt upload) · All v0.x updates forever' },
-        { label: '$(organization) Unlock Team (5 Seats) — $99 One-Time', action: 'buyTeam', detail: '15 Devices · Commercial VAT Invoice via Polar.sh · 30-day no-questions-asked refund' }
+        { label: '$(rocket) Unlock Solo Pro — $9 First-10 Founding Price (69% off $29 · One-Time forever)', action: 'buySolo', detail: 'Limited to first 10 buyers · Instant offline key · 30-day no-questions-asked refund · 100% local (zero prompt upload)' },
+        { label: '$(organization) Unlock Team 5-Seats — $49 One-Time (50% off $99 · First 5 teams)', action: 'buyTeam', detail: '15 Devices · Commercial VAT Invoice via Polar.sh · 30-day no-questions-asked refund' }
       ],
       { title, placeHolder: 'Select an option' }
     );
@@ -255,17 +256,17 @@ async function exportReportFlow(context, format = 'html') {
       return;
     }
     const choice = await vscode.window.showInformationMessage(
-      'Exporting standalone Offline HTML/CSV Audit Reports is a Pro feature — $19 Founding 20 One-Time (was $29, limited to first 20 seats) or $99 Team (5 Seats) One-Time · Instant offline key · 30-day no-questions-asked refund · 100% local (zero prompt upload) · All v0.x updates forever.',
+      'Exporting standalone Offline HTML/CSV Audit Reports is a Pro feature — $9 First-10 Founding Price (69% off $29 · Limited to first 10 buyers · One-Time forever) or $49 Team 5-Seats (50% off $99 · First 5 teams) · Instant offline key · 30-day no-questions-asked refund · 100% local (zero prompt upload).',
       'Activate License Key',
-      'Unlock Solo Pro ($19 Founding 20)',
-      'Team 5 Seats ($99 One-Time)'
+      'Unlock Solo Pro ($9 First-10)',
+      'Team 5-Seats ($49 · 50% off $99)'
     );
     if (choice === 'Activate License Key') {
       const ok = await activateLicenseFlow(context);
       if (ok) return exportReportFlow(context, format);
-    } else if (choice === 'Unlock Solo Pro ($19 Founding 20)') {
+    } else if (choice === 'Unlock Solo Pro ($9 First-10)') {
       vscode.env.openExternal(vscode.Uri.parse(state.polarCheckoutUrl));
-    } else if (choice === 'Team 5 Seats ($99 One-Time)') {
+    } else if (choice === 'Team 5-Seats ($49 · 50% off $99)') {
       vscode.env.openExternal(vscode.Uri.parse(state.polarTeamCheckoutUrl));
     }
     return;
@@ -567,7 +568,7 @@ function buildDiffWebviewHtml(isPro, tierLabel) {
     <div>
       <div class="title-row">
         <span class="title">EvalDiff — AI Eval Regression Workbench</span>
-        <span class="tier-pill">v0.4.4 · ${safeTier}</span>
+        <span class="tier-pill">v0.5.0 · ${safeTier}</span>
         <span class="privacy-pill">100% Local JSONL · Zero Prompt Uploads</span>
       </div>
       <div class="subtitle" id="filesSubtitle">Loading read-only streaming diff...</div>
@@ -583,13 +584,13 @@ function buildDiffWebviewHtml(isPro, tierLabel) {
 
   <div class="pro-banner" id="proBanner" style="display:${isPro ? 'none' : 'flex'};">
     <div id="proBannerText">
-      <strong>100% Local (Zero Prompt Upload)</strong> · Free tier previews up to 50 rows; Founding 20 Pro is $19 one-time (was $29) · Instant offline key · 30-day no-questions-asked refund · All v0.x updates forever.
+      <strong>100% Local (Zero Prompt Upload)</strong> · Free tier previews up to 20 rows; <strong>$9 First-10 Founding Price</strong> (69% off <del>$29</del> · Limited to first 10 buyers · One-Time forever) or <strong>$49 Team 5-Seats</strong> (50% off <del>$99</del> · First 5 teams) · Instant offline key · 30-day no-questions-asked refund.
     </div>
     <div style="display:flex; gap:8px; flex-wrap:wrap;">
       <button class="btn" id="btnBannerProDemo">🔍 Preview 120-Row Pro Report</button>
       <button class="btn" id="btnActivateKeyBanner">Activate License Key</button>
-      <button class="btn btn-primary" id="btnUnlockPro">Founding 20: $19 One-Time (was $29)</button>
-      <button class="btn" id="btnUnlockTeam">Team 5 Seats ($99 One-Time)</button>
+      <button class="btn btn-primary" id="btnUnlockPro">First-10: $9 One-Time (69% off $29)</button>
+      <button class="btn" id="btnUnlockTeam">Team 5-Seats ($49 · 50% off $99)</button>
     </div>
   </div>
 
@@ -625,14 +626,14 @@ function buildDiffWebviewHtml(isPro, tierLabel) {
     <div>
       <div class="locked-title" id="lockedFooterTitle"></div>
       <div class="locked-sub">
-        <strong>$19 Founding 20 One-Time</strong> (was <del>$29</del>, limited to first 20 seats · no subscription) or <strong>$99 Team (5 Seats) One-Time</strong> · Instant offline key · 30-day no-questions-asked refund · 100% local (zero prompt upload) · All v0.x updates forever
+        <strong>$9 First-10 Founding Price</strong> (69% off <del>$29</del> · Limited to first 10 buyers · One-Time forever) or <strong>$49 Team 5-Seats</strong> (50% off <del>$99</del> · First 5 teams) · Instant offline key · 30-day no-questions-asked refund · 100% local (zero prompt upload)
       </div>
     </div>
     <div style="display:flex; gap:8px; flex-wrap:wrap;">
       <button class="btn" id="btnLockedProDemo">🔍 Preview 120-Row Pro Report</button>
       <button class="btn" id="btnLockedActivate">Activate License Key</button>
-      <button class="btn btn-primary" id="btnLockedBuySolo">Unlock Solo Pro — $19 Founding 20</button>
-      <button class="btn" id="btnLockedBuyTeam">Team 5 Seats ($99 One-Time)</button>
+      <button class="btn btn-primary" id="btnLockedBuySolo">Unlock Solo Pro — $9 First-10</button>
+      <button class="btn" id="btnLockedBuyTeam">Team 5-Seats ($49 · 50% off $99)</button>
     </div>
   </div>
 
@@ -673,12 +674,12 @@ function buildDiffWebviewHtml(isPro, tierLabel) {
             Unlock Full Offline HTML &amp; CSV Audit Report + Unlimited Rows
           </div>
           <div style="font-size:12px;color:#cbd5e1;margin-bottom:12px;">
-            $19 Founding 20 One-Time (was <del>$29</del>, limited to first 20 seats · no subscription) or $99 Team (5 Seats) One-Time · Instant offline key · 30-day no-questions-asked refund · 100% local (zero prompt upload) · All v0.x updates forever.
+            $9 First-10 Founding Price (69% off <del>$29</del> · Limited to first 10 buyers · One-Time forever) or $49 Team 5-Seats (50% off <del>$99</del> · First 5 teams) · Instant offline key · 30-day no-questions-asked refund · 100% local (zero prompt upload).
           </div>
           <div style="display:flex;gap:8px;flex-wrap:wrap;justify-content:center;">
-            <button class="btn btn-primary" id="btnModalBuySolo">Unlock Solo Pro — $19 Founding 20</button>
+            <button class="btn btn-primary" id="btnModalBuySolo">Unlock Solo Pro — $9 First-10</button>
             <button class="btn" id="btnModalProDemo">🔍 Preview 120-Row Pro Report</button>
-            <button class="btn" id="btnModalBuyTeam">Team 5 Seats ($99 One-Time)</button>
+            <button class="btn" id="btnModalBuyTeam">Team 5-Seats ($49 · 50% off $99)</button>
             <button class="btn" id="btnModalActivate">I Have a License Key</button>
           </div>
         </div>
@@ -819,14 +820,24 @@ function buildDiffWebviewHtml(isPro, tierLabel) {
 
       const lockedCard = document.getElementById('lockedFooterCard');
       if (s.freeTierCapped) {
-        const hiddenRegMsg = (s.hiddenRegressionsCount || 0) > 0
-          ? ' · <span class="neg">' + s.hiddenRegressionsCount + ' hidden regressions (Pass → Fail)</span> found in remaining ' + s.hiddenCasesCount + ' rows'
-          : ' · ' + s.hiddenCasesCount + ' additional rows available in Pro';
+        const hiddenParts = [];
+        if ((s.hiddenRegressionsCount || 0) > 0) {
+          hiddenParts.push('<span class="neg">' + s.hiddenRegressionsCount + ' regressions hidden below row ' + s.totalCases + '</span>');
+        }
+        if ((s.hiddenInconclusiveCount || 0) > 0) {
+          hiddenParts.push(s.hiddenInconclusiveCount + ' inconclusive hidden');
+        }
+        if ((s.hiddenRemovedCount || 0) > 0) {
+          hiddenParts.push('<span class="warn">' + s.hiddenRemovedCount + ' missing hidden</span>');
+        }
+        const hiddenSummaryMsg = hiddenParts.length > 0
+          ? ' · ' + hiddenParts.join(' · ') + ' (across ' + s.hiddenCasesCount + ' remaining rows)'
+          : ' · ' + s.hiddenCasesCount + ' additional rows hidden below row ' + s.totalCases;
         document.getElementById('proBannerText').innerHTML =
-          '<strong>Showing ' + s.totalCases + ' of ' + s.totalAvailableCases + ' rows</strong>' + hiddenRegMsg +
-          ' — Unlock Founding 20 Solo Pro ($19 one-time, was $29 — no subscription).';
+          '<strong>Showing ' + s.totalCases + ' of ' + s.totalAvailableCases + ' rows</strong>' + hiddenSummaryMsg +
+          ' — Unlock $9 First-10 Founding Price (69% off $29 · Limited to first 10 buyers · One-Time forever).';
         document.getElementById('lockedFooterTitle').innerHTML =
-          'Showing ' + s.totalCases + ' of ' + s.totalAvailableCases + ' rows' + hiddenRegMsg;
+          'Showing ' + s.totalCases + ' of ' + s.totalAvailableCases + ' rows' + hiddenSummaryMsg;
         lockedCard.style.display = 'flex';
       } else {
         lockedCard.style.display = 'none';

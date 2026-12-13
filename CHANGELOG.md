@@ -2,6 +2,13 @@
 
 All notable changes to **EvalDiff — JSONL, Promptfoo & LLM Eval Diff** are documented here.
 
+## [0.5.0] - 2026-12-13
+
+### Changed
+- **20-Row Free Diff Preview Cutpoint with Full Hidden Diagnostics**: Tightened the Free IDE side-by-side diff preview to 20 rows (`FREE_ROW_LIMIT = 20`) while computing and highlighting exact hidden regressions (`X regressions hidden below row 20`), `hiddenInconclusiveCount`, and `hiddenRemovedCount` across the remaining dataset (including the built-in 65-row Sample Diff Demo). Single-file `.jsonl` inspection remains unlimited.
+- **First-10 Founding Price (`$9` Solo / `$49` Team 5-Seats)**: Updated in-IDE upgrade banners, QuickPick dialogs, HTML preview modals, and CLI Free preview notices to the limited-time **$9 First-10 Founding Price (69% off $29 · Limited to first 10 buyers · One-Time forever)** and **$49 Team 5-Seats (50% off $99 · First 5 teams)** with instant offline key and 30-day no-questions-asked refund.
+- **Standalone `npx evaldiff-gate` CLI Support**: Added `npx evaldiff-gate` usage documentation and standalone zero-dependency npm CLI package readiness.
+
 ## [0.4.4] - 2026-12-13
 
 ### Added

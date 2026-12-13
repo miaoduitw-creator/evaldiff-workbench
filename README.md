@@ -18,7 +18,7 @@
 
 With **OpenAI Hosted Evals sunset on November 30, 2026**, teams running Promptfoo, **Langfuse**, **Arize Phoenix**, Inspect AI, DeepEval, `lm-evaluation-harness`, or custom Python harnesses need a fast, zero-cloud way to compare baseline vs. candidate `.jsonl` runs without uploading sensitive prompts to another SaaS dashboard.
 
-**EvalDiff (`v0.4.4`)** runs **100% locally** inside your editor, streams 50MB–200MB files safely without OOM crashes, and ships a zero-dependency CI Regression Gate (`--max-removed 0` + privacy-safe `--pr-comment` with dedicated **`inconclusive`** tri-state bucket for both matched and candidate-only cases + `--html-report` standalone interactive HTML audit reports).
+**EvalDiff (`v0.5.0`)** runs **100% locally** inside your editor, streams 50MB–200MB files safely without OOM crashes, and ships a zero-dependency CI Regression Gate (`npx evaldiff-gate` with `--max-removed 0` + privacy-safe `--pr-comment` + dedicated **`inconclusive`** tri-state bucket + `--html-report` standalone interactive HTML audit reports).
 
 ![EvalDiff Offline HTML Regression Audit Report](media/evaldiff-html-report.png)
 
@@ -52,18 +52,18 @@ Or right-click any two `.jsonl` files in Explorer → **`EvalDiff: Compare Two E
 
 ## Free (MIT) vs. Pro (One-Time License — No Subscription)
 
-| Feature | Free (MIT Core) | Pro (Founding 20: `$19` One-Time ~~`$29`~~ · `$99` Team 5 Seats) |
+| Feature | Free (MIT Core) | Pro (`$9` First-10 Founding ~~`$29`~~ · `$49` Team 5-Seats ~~`$99`~~) |
 |---|:---:|:---:|
 | Single-file `.jsonl` Read-Only Inspector | Unlimited | Unlimited |
-| Side-by-Side Diff (Baseline vs. Candidate) | Up to 50 rows + Hidden Regressions Count | **Unlimited Dataset** (200MB Anti-OOM Streaming) |
+| Side-by-Side Diff (Baseline vs. Candidate) | Up to 20 rows + Hidden Regressions Count | **Unlimited Dataset** (200MB Anti-OOM Streaming) |
 | Regression Filter, `Inconclusive` Bucket, Pass/Fail & Copy PR Badge | Included | Included |
 | Malformed JSON Line Diagnostics | Included | Included |
 | **CLI `--html-report` & Offline HTML/CSV Audit Report** | 10-case Preview | **Full Unlimited Interactive HTML/CSV Export** |
-| **Zero-Dependency CI Gate (`--max-removed 0` & `--pr-comment`)** | Included | **Full Dataset + Unlimited HTML Artifact** |
+| **Zero-Dependency CI Gate (`npx evaldiff-gate`, `--max-removed 0` & `--pr-comment`)** | Included | **Full Dataset + Unlimited HTML Artifact** |
 
-- **Founding 20 Early Adopter — Solo Pro `US$ 19` One-Time** (was ~~`$29`~~, limited to first 20 seats · no subscription)
-- **Team Pack (5 Seats) — `US$ 99` One-Time** (15 devices · commercial VAT invoice via Polar.sh MoR)
-- **Instant offline key · 30-day no-questions-asked refund · 100% local (zero prompt upload) · All `v0.x` updates forever**
+- **First-10 Founding Price — Solo Pro `US$ 9` One-Time** (**69% off** ~~`$29`~~ · Limited to first 10 buyers · One-Time forever)
+- **Team 5-Seats — `US$ 49` One-Time** (**50% off** ~~`$99`~~ · First 5 teams · 15 devices · commercial VAT invoice via Polar.sh MoR)
+- **Instant offline key · 30-day no-questions-asked refund · 100% local (zero prompt upload)**
 - **View Pricing & Instant Checkout:** [https://evaldiff.miaodui.workers.dev/#pricing](https://evaldiff.miaodui.workers.dev/#pricing)
 
 ### Honest Privacy & Offline License Transparency
@@ -77,8 +77,8 @@ Or right-click any two `.jsonl` files in Explorer → **`EvalDiff: Compare Two E
 Enforce regression, score-drop, and **missing/truncated case** thresholds directly in GitHub Actions or GitLab CI with zero `npm install` — post a **privacy-safe concise PR comment** (zero raw prompts/outputs leaked, with dedicated **`inconclusive`** bucket so skipped/abstained judges never pollute pass rate or trigger false regressions!) and upload a standalone interactive HTML audit report:
 
 ```bash
-# Write privacy-safe PR comment + standalone interactive HTML audit report
-node bin/evaldiff-gate.js baseline.jsonl candidate.jsonl \
+# One-line zero-dependency CI Gate via npx (or node bin/evaldiff-gate.js)
+npx evaldiff-gate baseline.jsonl candidate.jsonl \
   --max-regressions 0 \
   --max-score-drop 0.02 \
   --max-removed 0 \
@@ -86,7 +86,7 @@ node bin/evaldiff-gate.js baseline.jsonl candidate.jsonl \
   --html-report evaldiff-audit.html
 
 # Or pipe directly into GitHub CLI (stdout mode via "-"):
-node bin/evaldiff-gate.js baseline.jsonl candidate.jsonl --max-removed 0 --pr-comment - | gh pr comment --body-file -
+npx evaldiff-gate baseline.jsonl candidate.jsonl --max-removed 0 --pr-comment - | gh pr comment --body-file -
 ```
 
 Example `--pr-comment` output (exposes a flat-average regression, separates `inconclusive` verdicts, extracts judge/Langfuse `scores[].comment`, lists missing case IDs, and never leaks raw `input`/`output` text):

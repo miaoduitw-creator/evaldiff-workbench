@@ -2,7 +2,7 @@
   "name": "evaldiff-workbench",
   "displayName": "EvalDiff — JSONL, Promptfoo & LLM Eval Diff",
   "description": "100% local, strictly read-only streaming JSONL diff & regression workbench for LLM evals. Works natively in Cursor, Windsurf, Kiro, Trae, Antigravity, VSCodium & VS Code. Spot score regressions, latency/token deltas, and run CI gates without OOM crashes.",
-  "version": "0.4.4",
+  "version": "0.5.0",
   "publisher": "miaodui",
   "icon": "icon.png",
   "license": "MIT",
@@ -130,10 +130,10 @@
         },
         "evaldiff.freeDiffRowLimit": {
           "type": "integer",
-          "default": 50,
+          "default": 20,
           "minimum": 10,
-          "maximum": 50,
-          "description": "Maximum cases displayed in Free diff mode (50 rows; unlimited when Pro license is activated)."
+          "maximum": 20,
+          "description": "Maximum cases displayed in Free diff mode (20 rows; unlimited when Pro license is activated)."
         },
         "evaldiff.ciGateMaxRegressions": {
           "type": "integer",
@@ -156,12 +156,12 @@
         "evaldiff.polarCheckoutUrl": {
           "type": "string",
           "default": "https://buy.polar.sh/polar_cl_KDDZ0gOu4Xi6FjVuTavYJZ7HgQAhRg9jvgQ0q0JuDOA",
-          "description": "Polar.sh Solo Pro ($19 Founding 20 One-Time, was $29 — No Subscription · Instant offline key · 30-day refund) checkout URL."
+          "description": "Polar.sh Solo Pro ($9 First-10 Founding Price — 69% off $29 · Limited to first 10 buyers · One-Time forever · Instant offline key · 30-day refund) checkout URL."
         },
         "evaldiff.polarTeamCheckoutUrl": {
           "type": "string",
           "default": "https://buy.polar.sh/polar_cl_uUPsvBiUjHmivEgpWxkLxgcH95bSl0WfzXBtY2sIFCx",
-          "description": "Polar.sh Team 5-Seat ($99 One-Time, 15 Devices) checkout URL."
+          "description": "Polar.sh Team 5-Seats ($49 One-Time — 50% off $99 · First 5 teams · 15 Devices) checkout URL."
         }
       }
     }

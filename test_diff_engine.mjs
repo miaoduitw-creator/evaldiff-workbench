@@ -9,6 +9,8 @@ import { createRequire } from 'node:module';
 
 const require = createRequire(import.meta.url);
 const {
+  FREE_ROW_LIMIT,
+  DEFAULTS,
   streamParseJsonl,
   compareEvalFiles,
   queryDiffCases,
@@ -108,11 +110,14 @@ test('4. Pagination, regression filtering, search & human Pass/Fail review work 
 });
 
 test('5. Free tier cap limits cases cleanly while reporting total available cases', async () => {
+  assert.equal(FREE_ROW_LIMIT, 20);
+  assert.equal(DEFAULTS.freeDiffRowLimit, 20);
   const diff = await compareEvalFiles(BASELINE_PATH, CANDIDATE_PATH, { maxCases: 5 });
   assert.equal(diff.summary.freeTierCapped, true);
   assert.equal(diff.summary.totalCases, 5);
   assert.equal(diff.summary.totalAvailableCases, 11);
   assert.equal(diff.summary.hiddenCasesCount, 6);
+  assert.equal(diff.summary.hiddenRemovedCount, 1);
   assert.equal(diff.cases.length, 5);
 });
 

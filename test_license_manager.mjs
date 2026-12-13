@@ -25,6 +25,7 @@ const {
   isCliProLicensed
 } = require('./src/licenseManager.js');
 const {
+  FREE_ROW_LIMIT,
   DEFAULTS,
   CLI_HTML_PREVIEW_UPGRADE_NOTICE,
   compareEvalFiles,
@@ -265,35 +266,38 @@ test('4. Offline cache expiration, explicit online re-validation & local deactiv
   assert.equal(cleared.record, null);
 });
 
-test('5. v0.3.0 Free 50-row cutpoint accurately reports hidden regressions vs Pro unlimited + HTML audit report', async () => {
-  assert.equal(DEFAULTS.freeDiffRowLimit, 50);
+test('5. v0.5.0 Free 20-row cutpoint accurately reports hidden regressions/inconclusive/removed vs Pro unlimited + HTML audit report', async () => {
+  assert.equal(FREE_ROW_LIMIT, 20);
+  assert.equal(DEFAULTS.freeDiffRowLimit, 20);
 
   const demoBase = path.join(__dirname, 'samples', 'demo_65_baseline.jsonl');
   const demoCand = path.join(__dirname, 'samples', 'demo_65_candidate.jsonl');
 
-  // Free mode: 50-row cutpoint on 65-row built-in demo
-  const freeDiff = await compareEvalFiles(demoBase, demoCand, { maxCases: 50 });
-  assert.equal(freeDiff.summary.freeTierCapped, true);
-  assert.equal(freeDiff.summary.totalCases, 50);
-  assert.equal(freeDiff.summary.totalAvailableCases, 65);
-  assert.equal(freeDiff.summary.hiddenCasesCount, 15);
-  assert.equal(freeDiff.summary.hiddenRegressionsCount, 4);
-  assert.equal(freeDiff.summary.totalRegressionsAll, freeDiff.summary.regressions + 4);
-
-  const badge = generateMarkdownPrBadge(freeDiff);
-  assert.ok(badge.includes('EvalDiff Local Regression Check'));
-  assert.ok(badge.includes('50 of 65 cases'));
-  assert.ok(
-    badge.includes('_Diffed 100% locally with [EvalDiff](https://evaldiff.miaodui.workers.dev/) (zero prompt uploads)_'),
-    'PR comment micro-signature must be included'
-  );
-
-  // Pro mode: all 65 rows + CI Gate banner in HTML report
+  // Pro mode baseline count first so we verify exact hidden math
   const proDiff = await compareEvalFiles(demoBase, demoCand, { maxCases: Infinity });
   assert.equal(proDiff.summary.freeTierCapped, false);
   assert.equal(proDiff.summary.totalCases, 65);
   assert.equal(proDiff.summary.hiddenRegressionsCount, 0);
+
+  // Free mode: 20-row cutpoint on 65-row built-in demo
+  const freeDiff = await compareEvalFiles(demoBase, demoCand, { maxCases: FREE_ROW_LIMIT });
+  assert.equal(freeDiff.summary.freeTierCapped, true);
+  assert.equal(freeDiff.summary.totalCases, 20);
+  assert.equal(freeDiff.summary.totalAvailableCases, 65);
+  assert.equal(freeDiff.summary.hiddenCasesCount, 45);
+  assert.ok(freeDiff.summary.hiddenRegressionsCount > 0, 'Demo must expose hidden regressions below row 20');
+  assert.equal(freeDiff.summary.totalRegressionsAll, freeDiff.summary.regressions + freeDiff.summary.hiddenRegressionsCount);
   assert.equal(proDiff.summary.regressions, freeDiff.summary.totalRegressionsAll);
+  assert.equal(typeof freeDiff.summary.hiddenInconclusiveCount, 'number');
+  assert.equal(typeof freeDiff.summary.hiddenRemovedCount, 'number');
+
+  const badge = generateMarkdownPrBadge(freeDiff);
+  assert.ok(badge.includes('EvalDiff Local Regression Check'));
+  assert.ok(badge.includes('20 of 65 cases'));
+  assert.ok(
+    badge.includes('_Diffed 100% locally with [EvalDiff](https://evaldiff.miaodui.workers.dev/) (zero prompt uploads)_'),
+    'PR comment micro-signature must be included'
+  );
 
   const gateFail = evaluateCiGate(proDiff, { maxRegressions: 2, maxScoreDrop: 0.01 });
   assert.equal(gateFail.passed, false);
@@ -528,7 +532,7 @@ test('9. v0.4.0 CLI --html-report generates 10-case Free preview vs unlimited in
     assert.equal(isCliProLicensed({ EVALDIFF_LICENSE_KEY: 'EVD-SOLO-AB12-CD34' }).isPro, true);
     assert.equal(isCliProLicensed({ EVALDIFF_LICENSE_KEY: 'EVD-TEAM-9999-ZZZZ' }).tier, 'Team Pro');
 
-    // 9a. Free mode (--html-report without EVALDIFF_LICENSE_KEY) -> 10-case preview + Founding 20 $19 notice
+    // 9a. Free mode (--html-report without EVALDIFF_LICENSE_KEY) -> 10-case preview + $9 First-10 notice
     const freeEnv = { ...process.env };
     delete freeEnv.EVALDIFF_LICENSE_KEY;
     const freeOut = execFileSync(
@@ -537,14 +541,14 @@ test('9. v0.4.0 CLI --html-report generates 10-case Free preview vs unlimited in
       { encoding: 'utf8', env: freeEnv }
     );
     assert.ok(freeOut.includes(CLI_HTML_PREVIEW_UPGRADE_NOTICE));
-    assert.ok(freeOut.includes('$19 one-time'));
+    assert.ok(freeOut.includes('$9 First-10 Founding Price'));
     assert.ok(freeOut.includes('https://evaldiff.miaodui.workers.dev/pro-report-demo.html'));
 
     const freeHtml = fs.readFileSync(freeHtmlPath, 'utf8');
     const freeRowCount = (freeHtml.match(/class="eval-row /g) || []).length;
     assert.equal(freeRowCount, 10, `Free HTML preview should have exactly 10 rows, got ${freeRowCount}`);
     assert.ok(freeHtml.includes('Free CI Preview (10 of 65 cases shown'));
-    assert.ok(freeHtml.includes('$19 one-time'));
+    assert.ok(freeHtml.includes('$9 First-10 Founding Price'));
     assert.ok(freeHtml.includes('https://evaldiff.miaodui.workers.dev/pro-report-demo.html'));
     assert.ok(freeHtml.includes('Preview 120-Row Pro Report'));
 
