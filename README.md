@@ -1,11 +1,13 @@
 # EvalDiff — JSONL, Promptfoo & LLM Eval Diff
 
+[![VS Code Marketplace](https://img.shields.io/visual-studio-marketplace/v/miaodui.evaldiff-workbench?label=VS%20Code%20Marketplace&color=007acc)](https://marketplace.visualstudio.com/items?itemName=miaodui.evaldiff-workbench)
 [![Open VSX Version](https://img.shields.io/open-vsx/v/miaodui/evaldiff-workbench?label=Open%20VSX&color=0ea5e9)](https://open-vsx.org/extension/miaodui/evaldiff-workbench)
-[![Open VSX Downloads](https://img.shields.io/open-vsx/dt/miaodui/evaldiff-workbench?label=Installs&color=22c55e)](https://open-vsx.org/extension/miaodui/evaldiff-workbench)
+[![Open VSX Downloads](https://img.shields.io/open-vsx/dt/miaodui/evaldiff-workbench?label=Open%20VSX%20Installs&color=22c55e)](https://open-vsx.org/extension/miaodui/evaldiff-workbench)
+[![npm evaldiff-gate](https://img.shields.io/npm/v/evaldiff-gate?label=npm%20evaldiff-gate&color=cb3837)](https://www.npmjs.com/package/evaldiff-gate)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](./LICENSE)
 [![Zero Runtime Dependencies](https://img.shields.io/badge/Runtime%20Deps-0-brightgreen.svg)](./package.json)
 
-> **Trusted by 1,040+ AI Engineers (1,040+ installs on Open VSX · `miaodui` Verified Publisher). Spot LLM eval regressions in seconds — 100% locally inside Cursor, Windsurf, Kiro, Trae, Antigravity, VSCodium, and VS Code. Strictly Read-Only. Anti-OOM Streaming. Zero Prompt Uploads.**
+> **Trusted by 1,080+ AI Engineers (1,080+ installs on Open VSX · Now Live on Microsoft VS Code Marketplace & npm). Spot LLM eval regressions in seconds — 100% locally inside VS Code, Cursor, Windsurf, Kiro, Trae, Antigravity, VSCodium, or CI via `npx evaldiff-gate`. Strictly Read-Only. Anti-OOM Streaming. Zero Prompt Uploads.**
 
 ![EvalDiff IDE Regression Workbench](media/evaldiff-ide-diff.png)
 
@@ -24,18 +26,25 @@ With **OpenAI Hosted Evals sunset on November 30, 2026**, teams running Promptfo
 
 ---
 
-## Works Natively Across Modern AI IDEs (1,040+ installs on Open VSX)
+## Quick Install (VS Code · Cursor / Windsurf · CI / npm)
 
-- **Cursor / Windsurf / Kiro / Trae / Antigravity / VSCodium** (Verified Publisher `miaodui` on Open VSX):
-  [Install One-Click on Open VSX](https://open-vsx.org/extension/miaodui/evaldiff-workbench)
-- **Official VS Code** (Direct `.vsix` install):
-  [Download latest `.vsix` from GitHub Releases](https://github.com/miaoduitw-creator/evaldiff-workbench/releases)
-- **CLI Quick Install**:
-  ```bash
-  cursor --install-extension miaodui.evaldiff-workbench
-  # or Windsurf / VSCodium:
-  codium --install-extension miaodui.evaldiff-workbench
-  ```
+1. **VS Code (Microsoft Marketplace):**
+   [Install One-Click on Microsoft VS Code Marketplace](https://marketplace.visualstudio.com/items?itemName=miaodui.evaldiff-workbench) — or in VS Code Quick Open (`Ctrl+P` / `Cmd+P`):
+   ```text
+   ext install miaodui.evaldiff-workbench
+   ```
+2. **Cursor / Windsurf / Kiro / Trae / Antigravity / VSCodium (Open VSX — 1,080+ installs):**
+   [Install One-Click on Open VSX](https://open-vsx.org/extension/miaodui/evaldiff-workbench) (Verified Publisher `miaodui`):
+   ```bash
+   cursor --install-extension miaodui.evaldiff-workbench
+   # or Windsurf / VSCodium:
+   codium --install-extension miaodui.evaldiff-workbench
+   ```
+3. **CI / CLI (`npm` — Zero Dependencies):**
+   [View `evaldiff-gate` on npm](https://www.npmjs.com/package/evaldiff-gate):
+   ```bash
+   npx evaldiff-gate baseline.jsonl candidate.jsonl --pr-comment -
+   ```
 
 ---
 
