@@ -2,6 +2,11 @@
 
 All notable changes to **EvalDiff — JSONL, Promptfoo & LLM Eval Diff** are documented here.
 
+## [0.5.1] - 2026-12-14
+
+### Added
+- **Zero-Dependency GitHub Action (`action.yml` + `bin/action-runner.js`)**: Ready for **GitHub Actions Marketplace** (`uses: miaoduitw-creator/evaldiff-workbench@v0.5.1`). Supports `baseline`, `candidate`, `max-regressions`, `max-removed`, `max-score-drop`, `pr-comment-file`, `html-report`, and `license-key` (strictly passed via step `env:` to eliminate shell command injection and never printed to stdout). Automatically writes structured step outputs (`passed`, `regressions`, `missing-cases`, `inconclusive`, `improvements`, `pr-comment-file`, `html-report`) to `$GITHUB_OUTPUT` and appends the privacy-safe Markdown summary to `$GITHUB_STEP_SUMMARY`.
+
 ## [0.5.0] - 2026-12-13
 
 ### Changed

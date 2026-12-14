@@ -4,6 +4,7 @@
 [![Open VSX Version](https://img.shields.io/open-vsx/v/miaodui/evaldiff-workbench?label=Open%20VSX&color=0ea5e9)](https://open-vsx.org/extension/miaodui/evaldiff-workbench)
 [![Open VSX Downloads](https://img.shields.io/open-vsx/dt/miaodui/evaldiff-workbench?label=Open%20VSX%20Installs&color=22c55e)](https://open-vsx.org/extension/miaodui/evaldiff-workbench)
 [![npm evaldiff-gate](https://img.shields.io/npm/v/evaldiff-gate?label=npm%20evaldiff-gate&color=cb3837)](https://www.npmjs.com/package/evaldiff-gate)
+[![GitHub Actions Marketplace](https://img.shields.io/badge/GitHub%20Action-v0.5.1-2088ff?logo=githubactions&logoColor=white)](#1-step-github-actions-ci-gate-zero-dependencies)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](./LICENSE)
 [![Zero Runtime Dependencies](https://img.shields.io/badge/Runtime%20Deps-0-brightgreen.svg)](./package.json)
 
@@ -20,7 +21,42 @@
 
 With **OpenAI Hosted Evals sunset on November 30, 2026**, teams running Promptfoo, **Langfuse**, **Arize Phoenix**, Inspect AI, DeepEval, `lm-evaluation-harness`, or custom Python harnesses need a fast, zero-cloud way to compare baseline vs. candidate `.jsonl` runs without uploading sensitive prompts to another SaaS dashboard.
 
-**EvalDiff (`v0.5.0`)** runs **100% locally** inside your editor, streams 50MB–200MB files safely without OOM crashes, and ships a zero-dependency CI Regression Gate (`npx evaldiff-gate` with `--max-removed 0` + privacy-safe `--pr-comment` + dedicated **`inconclusive`** tri-state bucket + `--html-report` standalone interactive HTML audit reports).
+**EvalDiff (`v0.5.1`)** runs **100% locally** inside your editor, streams 50MB–200MB files safely without OOM crashes, and ships a zero-dependency CI Regression Gate — available as a **1-step GitHub Action** (`uses: miaoduitw-creator/evaldiff-workbench@v0.5.1`) or via `npx evaldiff-gate` (`--max-removed 0` + privacy-safe `--pr-comment` + dedicated **`inconclusive`** tri-state bucket + `--html-report` standalone interactive HTML audit reports).
+
+---
+
+## 1-Step GitHub Actions CI Gate (Zero Dependencies)
+
+Drop `miaoduitw-creator/evaldiff-workbench@v0.5.1` directly into any Pull Request workflow — zero `npm install`, millisecond cold start, automatic **GitHub Step Summary** Markdown table, privacy-safe PR comment output (zero raw prompts/outputs leaked), and optional standalone HTML audit artifact:
+
+```yaml
+name: LLM Eval Regression Gate
+on: [pull_request]
+
+jobs:
+  eval-gate:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Run EvalDiff CI Gate
+        id: evaldiff
+        uses: miaoduitw-creator/evaldiff-workbench@v0.5.1
+        with:
+          baseline: evals/baseline.jsonl
+          candidate: evals/candidate.jsonl
+          max-regressions: '0'
+          max-removed: '0'
+          pr-comment-file: evaldiff-pr-comment.md
+          html-report: evaldiff-audit.html
+          # Optional Pro key for unlimited HTML report rows (never printed to stdout):
+          license-key: ${{ secrets.EVALDIFF_LICENSE_KEY }}
+      - name: Upload Offline HTML Audit Report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: evaldiff-audit-report
+          path: ${{ steps.evaldiff.outputs.html-report }}
+```
 
 ![EvalDiff Offline HTML Regression Audit Report](media/evaldiff-html-report.png)
 

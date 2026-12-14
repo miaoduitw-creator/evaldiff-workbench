@@ -861,3 +861,126 @@ test('12. v0.4.3 Candidate-only inconclusive row (@DevAtzma scenario) enters inc
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
 });
+
+test('13. v0.5.1 GitHub Actions Marketplace action.yml metadata, zero input-injection safety & action-runner end-to-end', () => {
+  const actionPath = path.join(__dirname, 'action.yml');
+  const runnerPath = path.join(__dirname, 'bin', 'action-runner.js');
+  assert.ok(fs.existsSync(actionPath), 'action.yml must exist at repository root');
+  assert.ok(fs.existsSync(runnerPath), 'bin/action-runner.js must exist');
+
+  const yamlText = fs.readFileSync(actionPath, 'utf8');
+
+  // 13a. Required GitHub Actions Marketplace metadata & composite runner
+  assert.ok(/name:\s*['"]EvalDiff LLM Eval CI Gate['"]/.test(yamlText), 'Missing Marketplace name');
+  assert.ok(/author:\s*['"]Miaodui Engineering['"]/.test(yamlText), 'Missing author');
+  assert.ok(/description:\s*['"].+['"]/.test(yamlText), 'Missing description');
+  assert.ok(/branding:\s*[\r\n]+\s+icon:\s*['"]git-pull-request['"]/.test(yamlText), 'Missing branding.icon');
+  assert.ok(/color:\s*['"]blue['"]/.test(yamlText), 'Missing branding.color');
+  assert.ok(/using:\s*['"]composite['"]/.test(yamlText), 'runs.using must be composite');
+
+  for (const inputName of [
+    'baseline',
+    'candidate',
+    'max-regressions',
+    'max-removed',
+    'max-score-drop',
+    'pr-comment-file',
+    'html-report',
+    'license-key'
+  ]) {
+    assert.ok(yamlText.includes(`  ${inputName}:`), `Missing action input: ${inputName}`);
+  }
+  for (const outputName of [
+    'passed',
+    'regressions',
+    'missing-cases',
+    'inconclusive',
+    'improvements',
+    'pr-comment-file',
+    'html-report'
+  ]) {
+    assert.ok(yamlText.includes(`  ${outputName}:`), `Missing action output: ${outputName}`);
+  }
+
+  // 13b. Strict anti-injection check: ZERO direct ${{ inputs.* }} inside any run: script
+  const runLines = yamlText.split(/\r?\n/).filter((line) => /^\s*run:\s*/.test(line));
+  assert.ok(runLines.length > 0, 'action.yml must define at least one run: step');
+  for (const rl of runLines) {
+    assert.ok(!rl.includes('${{ inputs.'), `Security violation: direct input interpolation in run: ${rl}`);
+  }
+  const runBlockMatches = yamlText.match(/run:\s*\|[\s\S]*?(?=\n\s*-\s|\n\S|$)/g) || [];
+  for (const block of runBlockMatches) {
+    assert.ok(!block.includes('${{ inputs.'), 'Security violation: direct input interpolation in multiline run block');
+  }
+
+  // 13c. End-to-end execution of bin/action-runner.js writing GITHUB_OUTPUT & GITHUB_STEP_SUMMARY (with secret non-leak check)
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'evaldiff_action_e2e_'));
+  const baseFile = path.join(tmpDir, 'base.jsonl');
+  const candFile = path.join(tmpDir, 'cand.jsonl');
+  const ghOutFile = path.join(tmpDir, 'github_output.txt');
+  const ghSumFile = path.join(tmpDir, 'github_summary.md');
+  const prFile = path.join(tmpDir, 'pr-comment.md');
+  const htmlFile = path.join(tmpDir, 'audit.html');
+  const fakeSecretKey = 'EVD-TEAM-TOPSECRET-9999';
+
+  try {
+    fs.writeFileSync(
+      baseFile,
+      [
+        JSON.stringify({ id: 'act-1', input: 'SECRET_IN_1', output: 'A', score: 0 }),
+        JSON.stringify({ id: 'act-2', input: 'SECRET_IN_2', output: 'B', score: 1 })
+      ].join('\n') + '\n',
+      'utf8'
+    );
+    fs.writeFileSync(
+      candFile,
+      [
+        JSON.stringify({ id: 'act-1', input: 'SECRET_IN_1', output: 'A2', score: 1 }),
+        JSON.stringify({ id: 'act-2', input: 'SECRET_IN_2', output: 'B2', score: 1 }),
+        JSON.stringify({ id: 'act-3', status: 'inconclusive', passed: null, reason: 'judge_abstained' })
+      ].join('\n') + '\n',
+      'utf8'
+    );
+    fs.writeFileSync(ghOutFile, '', 'utf8');
+    fs.writeFileSync(ghSumFile, '', 'utf8');
+
+    const stdout = execFileSync(process.execPath, [runnerPath], {
+      encoding: 'utf8',
+      env: {
+        ...process.env,
+        INPUT_BASELINE: baseFile,
+        INPUT_CANDIDATE: candFile,
+        INPUT_MAX_REGRESSIONS: '0',
+        INPUT_MAX_REMOVED: '0',
+        INPUT_MAX_SCORE_DROP: '0.02',
+        INPUT_PR_COMMENT_FILE: prFile,
+        INPUT_HTML_REPORT: htmlFile,
+        EVALDIFF_LICENSE_KEY: fakeSecretKey,
+        GITHUB_OUTPUT: ghOutFile,
+        GITHUB_STEP_SUMMARY: ghSumFile
+      }
+    });
+
+    const outContent = fs.readFileSync(ghOutFile, 'utf8');
+    const sumContent = fs.readFileSync(ghSumFile, 'utf8');
+    assert.ok(outContent.includes('passed=true'));
+    assert.ok(outContent.includes('regressions=0'));
+    assert.ok(outContent.includes('missing-cases=0'));
+    assert.ok(outContent.includes('inconclusive=1'));
+    assert.ok(outContent.includes('improvements=1'));
+    assert.ok(outContent.includes(`pr-comment-file=${prFile}`));
+    assert.ok(outContent.includes(`html-report=${htmlFile}`));
+
+    assert.ok(sumContent.includes('**EvalDiff CI Gate [PASS]**'));
+    assert.ok(sumContent.includes('judge_abstained'));
+    assert.ok(fs.existsSync(htmlFile), 'HTML report must be written');
+
+    // Strict secret non-leakage check
+    assert.ok(!stdout.includes(fakeSecretKey), 'license-key must NEVER be printed to stdout');
+    assert.ok(!outContent.includes(fakeSecretKey), 'license-key must NEVER leak into GITHUB_OUTPUT');
+    assert.ok(!sumContent.includes(fakeSecretKey), 'license-key must NEVER leak into GITHUB_STEP_SUMMARY');
+    assert.ok(!sumContent.includes('SECRET_IN_'), 'Raw inputs must NEVER leak into GITHUB_STEP_SUMMARY');
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});

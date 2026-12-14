@@ -1,0 +1,80 @@
+name: 'EvalDiff LLM Eval CI Gate'
+author: 'Miaodui Engineering'
+description: '100% local, zero-dependency JSONL/Promptfoo/DeepEval/Langfuse LLM eval diff & CI regression gate with privacy-safe PR comments.'
+
+branding:
+  icon: 'git-pull-request'
+  color: 'blue'
+
+inputs:
+  baseline:
+    description: 'Path to baseline JSONL/JSON eval run file.'
+    required: true
+  candidate:
+    description: 'Path to candidate JSONL/JSON eval run file.'
+    required: true
+  max-regressions:
+    description: 'Maximum allowed regressions (Pass -> Fail or score drop) before failing CI.'
+    required: false
+    default: '0'
+  max-removed:
+    description: 'Maximum allowed missing/removed baseline cases before failing CI (set 0 to catch truncated exports).'
+    required: false
+    default: '0'
+  max-score-drop:
+    description: 'Optional maximum allowed negative average score delta (e.g. 0.02). Uses CLI default when empty.'
+    required: false
+    default: ''
+  pr-comment-file:
+    description: 'Output file path for concise, privacy-safe PR comment Markdown (never leaks raw prompts/outputs).'
+    required: false
+    default: 'evaldiff-pr-comment.md'
+  html-report:
+    description: 'Optional output file path for standalone offline interactive HTML regression audit report.'
+    required: false
+    default: ''
+  license-key:
+    description: 'Optional EvalDiff Pro license key (passed via EVALDIFF_LICENSE_KEY env; never printed to stdout) to unlock unlimited HTML report rows.'
+    required: false
+    default: ''
+
+outputs:
+  passed:
+    description: 'Whether the EvalDiff CI regression gate passed ("true" or "false").'
+    value: ${{ steps.evaldiff-gate.outputs.passed }}
+  regressions:
+    description: 'Total regression count detected.'
+    value: ${{ steps.evaldiff-gate.outputs.regressions }}
+  missing-cases:
+    description: 'Number of baseline cases missing/removed from candidate.'
+    value: ${{ steps.evaldiff-gate.outputs.missing-cases }}
+  inconclusive:
+    description: 'Number of inconclusive/skipped/abstained cases tracked in the tri-state bucket.'
+    value: ${{ steps.evaldiff-gate.outputs.inconclusive }}
+  improvements:
+    description: 'Total improvement count detected.'
+    value: ${{ steps.evaldiff-gate.outputs.improvements }}
+  pr-comment-file:
+    description: 'Path to the generated privacy-safe PR comment Markdown file (empty if disabled).'
+    value: ${{ steps.evaldiff-gate.outputs.pr-comment-file }}
+  html-report:
+    description: 'Path to the generated standalone HTML audit report (empty if html-report input not set).'
+    value: ${{ steps.evaldiff-gate.outputs.html-report }}
+
+runs:
+  using: 'composite'
+  steps:
+    - name: Run EvalDiff Zero-Dependency CI Regression Gate
+      id: evaldiff-gate
+      shell: bash
+      env:
+        ACTION_PATH: ${{ github.action_path }}
+        INPUT_BASELINE: ${{ inputs.baseline }}
+        INPUT_CANDIDATE: ${{ inputs.candidate }}
+        INPUT_MAX_REGRESSIONS: ${{ inputs.max-regressions }}
+        INPUT_MAX_REMOVED: ${{ inputs.max-removed }}
+        INPUT_MAX_SCORE_DROP: ${{ inputs.max-score-drop }}
+        INPUT_PR_COMMENT_FILE: ${{ inputs.pr-comment-file }}
+        INPUT_HTML_REPORT: ${{ inputs.html-report }}
+        EVALDIFF_LICENSE_KEY: ${{ inputs.license-key }}
+      run: node "$ACTION_PATH/bin/action-runner.js"
