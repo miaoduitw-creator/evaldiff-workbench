@@ -1,6 +1,6 @@
 name: 'EvalDiff LLM Eval CI Gate'
 author: 'Miaodui Engineering'
-description: '100% local, zero-dependency JSONL/Promptfoo/DeepEval/Langfuse LLM eval diff & CI regression gate with privacy-safe PR comments.'
+description: '100% local, zero-dep LLM eval JSONL diff & CI regression gate with privacy-safe PR comments.'
 
 branding:
   icon: 'git-pull-request'
