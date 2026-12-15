@@ -1,12 +1,78 @@
 'use strict';
 
 const os = require('os');
+const crypto = require('crypto');
 
 // === POLAR_PUBLIC_CONFIG (LIVE One-Time Checkout URLs, zero private tokens) ===
 const POLAR_ORG_ID = 'cee83864-4522-4f7a-922d-0e06fde34200';
 const POLAR_SOLO_CHECKOUT = 'https://buy.polar.sh/polar_cl_KDDZ0gOu4Xi6FjVuTavYJZ7HgQAhRg9jvgQ0q0JuDOA';
 const POLAR_TEAM_CHECKOUT = 'https://buy.polar.sh/polar_cl_uUPsvBiUjHmivEgpWxkLxgcH95bSl0WfzXBtY2sIFCx';
 // ==============================================================================
+
+// === APPSUMO_OFFLINE_ED25519_PUBLIC_KEY (SPKI DER base64, public verification only) ===
+const APPSUMO_ED25519_PUBLIC_KEY_SPKI_B64 = 'MCowBQYDK2VwAyEAp7L2hPnn2LnjbiD/oCg75yIkzVepH5RNyiDwE6Di8i8=';
+const APPSUMO_TIER_LABEL = 'Solo Pro (AppSumo Lifetime)';
+const APPSUMO_KEY_REGEX = /^EVD-AS-([A-Z0-9]{8})-([A-Za-z0-9_-]{86})$/;
+// ======================================================================================
+
+let cachedDefaultPublicKeyObj = null;
+
+function resolveAppSumoPublicKey(overrideKey) {
+  if (overrideKey) {
+    if (typeof overrideKey === 'string') {
+      if (overrideKey.includes('BEGIN PUBLIC KEY')) {
+        return crypto.createPublicKey(overrideKey);
+      }
+      return crypto.createPublicKey({
+        key: Buffer.from(overrideKey, 'base64'),
+        format: 'der',
+        type: 'spki'
+      });
+    }
+    return overrideKey;
+  }
+  if (!cachedDefaultPublicKeyObj) {
+    cachedDefaultPublicKeyObj = crypto.createPublicKey({
+      key: Buffer.from(APPSUMO_ED25519_PUBLIC_KEY_SPKI_B64, 'base64'),
+      format: 'der',
+      type: 'spki'
+    });
+  }
+  return cachedDefaultPublicKeyObj;
+}
+
+/**
+ * 100% offline, zero-dependency Ed25519 signature verification for AppSumo EVD-AS-* keys.
+ * Format: EVD-AS-<8 uppercase alnum ID>-<base64url(64-byte Ed25519 signature over "EVD-AS:<ID>")>
+ */
+function verifyOfflineSignedKey(rawKey, options = {}) {
+  const key = String(rawKey || '').trim();
+  const match = APPSUMO_KEY_REGEX.exec(key);
+  if (!match) {
+    return { ok: false, error: 'Invalid AppSumo license key signature.' };
+  }
+  const id = match[1];
+  const sigPart = match[2];
+  try {
+    const sigBuf = Buffer.from(sigPart, 'base64url');
+    if (sigBuf.length !== 64 || sigBuf.toString('base64url') !== sigPart) {
+      return { ok: false, error: 'Invalid AppSumo license key signature.' };
+    }
+    const pubKeyObj = resolveAppSumoPublicKey(options.publicKey || options.publicKeyPem);
+    const verified = crypto.verify(null, Buffer.from(`EVD-AS:${id}`, 'utf8'), pubKeyObj, sigBuf);
+    if (!verified) {
+      return { ok: false, error: 'Invalid AppSumo license key signature.' };
+    }
+    return {
+      ok: true,
+      id,
+      key,
+      tier: APPSUMO_TIER_LABEL
+    };
+  } catch (_) {
+    return { ok: false, error: 'Invalid AppSumo license key signature.' };
+  }
+}
 
 const POLAR_ACTIVATE_URL = 'https://api.polar.sh/v1/customer-portal/license-keys/activate';
 const POLAR_VALIDATE_URL = 'https://api.polar.sh/v1/customer-portal/license-keys/validate';
@@ -22,7 +88,11 @@ const TEAM_BENEFIT_IDS = Object.freeze(
 const LICENSE_STATE_KEY = 'evaldiff.polarLicense.v1';
 
 function detectTier(key, benefitId) {
-  const normalizedKey = String(key || '').trim().toUpperCase();
+  const rawKey = String(key || '').trim();
+  if (rawKey.startsWith('EVD-AS-')) {
+    return APPSUMO_TIER_LABEL;
+  }
+  const normalizedKey = rawKey.toUpperCase();
   if (normalizedKey.startsWith('EVD-TEAM-')) {
     return 'Team Pro';
   }
@@ -130,6 +200,30 @@ async function activateLicenseKey(rawKey, options = {}) {
     return { ok: false, error: 'License key cannot be empty.' };
   }
 
+  const nowMs = options.nowMs ?? Date.now();
+  const storage = options.storage || null;
+
+  // 100% offline Ed25519 verification path for AppSumo EVD-AS-* keys (zero network requests)
+  if (key.startsWith('EVD-AS-')) {
+    const verified = verifyOfflineSignedKey(key, options);
+    if (!verified.ok) {
+      return { ok: false, error: 'Invalid AppSumo license key signature.' };
+    }
+    const record = {
+      key,
+      activationId: `offline-${verified.id}`,
+      tier: APPSUMO_TIER_LABEL,
+      benefitId: null,
+      status: 'granted',
+      expiresAt: null,
+      validatedAt: new Date(nowMs).toISOString()
+    };
+    if (storage && typeof storage.update === 'function') {
+      await storage.update(LICENSE_STATE_KEY, record);
+    }
+    return { ok: true, record };
+  }
+
   const fetchImpl = options.fetchImpl || globalThis.fetch;
   if (typeof fetchImpl !== 'function') {
     return { ok: false, error: 'Fetch API is unavailable in this runtime.' };
@@ -137,8 +231,6 @@ async function activateLicenseKey(rawKey, options = {}) {
 
   const organizationId = options.organizationId || POLAR_ORG_ID;
   const deviceLabel = options.deviceLabel || `EvalDiff (${os.hostname()})`;
-  const nowMs = options.nowMs ?? Date.now();
-  const storage = options.storage || null;
 
   let res;
   try {
@@ -222,13 +314,34 @@ async function validateLicenseKey(storage, options = {}) {
     return { ok: false, error: 'No activated license key found on this device.' };
   }
 
+  const nowMs = options.nowMs ?? Date.now();
+
+  // 100% offline Ed25519 re-validation for AppSumo EVD-AS-* keys (zero network requests)
+  if (String(cached.key).trim().startsWith('EVD-AS-')) {
+    const verified = verifyOfflineSignedKey(cached.key, options);
+    if (!verified.ok) {
+      return { ok: false, error: 'Invalid AppSumo license key signature.' };
+    }
+    const updated = {
+      ...cached,
+      activationId: `offline-${verified.id}`,
+      tier: APPSUMO_TIER_LABEL,
+      status: 'granted',
+      expiresAt: null,
+      validatedAt: new Date(nowMs).toISOString()
+    };
+    if (storage && typeof storage.update === 'function') {
+      await storage.update(LICENSE_STATE_KEY, updated);
+    }
+    return { ok: true, record: updated, error: null };
+  }
+
   const fetchImpl = options.fetchImpl || globalThis.fetch;
   if (typeof fetchImpl !== 'function') {
     return { ok: false, error: 'Fetch API is unavailable in this runtime.' };
   }
 
   const organizationId = options.organizationId || POLAR_ORG_ID;
-  const nowMs = options.nowMs ?? Date.now();
 
   let res;
   try {
@@ -306,6 +419,17 @@ function isCliProLicensed(env = process.env, options = {}) {
   const envKey = env && typeof env.EVALDIFF_LICENSE_KEY === 'string'
     ? env.EVALDIFF_LICENSE_KEY.trim()
     : '';
+  if (envKey.startsWith('EVD-AS-')) {
+    const verified = verifyOfflineSignedKey(envKey, options);
+    if (verified.ok) {
+      return {
+        isPro: true,
+        source: 'env-offline-signed',
+        tier: APPSUMO_TIER_LABEL
+      };
+    }
+    return { isPro: false, source: 'invalid-appsumo', tier: 'Free' };
+  }
   if (envKey && /^(EVD-|EVALDIFF-|[A-Z0-9]{4,}-[A-Z0-9]{4,})/i.test(envKey)) {
     return {
       isPro: true,
@@ -318,6 +442,17 @@ function isCliProLicensed(env = process.env, options = {}) {
   try {
     if (fs.existsSync(cachePath)) {
       const cached = JSON.parse(fs.readFileSync(cachePath, 'utf8'));
+      if (cached && typeof cached.key === 'string' && cached.key.trim().startsWith('EVD-AS-')) {
+        const verified = verifyOfflineSignedKey(cached.key, options);
+        if (verified.ok) {
+          return {
+            isPro: true,
+            source: 'local-cache-offline-signed',
+            tier: APPSUMO_TIER_LABEL
+          };
+        }
+        return { isPro: false, source: 'invalid-appsumo', tier: 'Free' };
+      }
       if (isLicenseCacheActive(cached, options.nowMs ?? Date.now())) {
         return {
           isPro: true,
@@ -342,6 +477,9 @@ module.exports = {
   POLAR_API_VERSION,
   TEAM_BENEFIT_IDS,
   LICENSE_STATE_KEY,
+  APPSUMO_ED25519_PUBLIC_KEY_SPKI_B64,
+  APPSUMO_TIER_LABEL,
+  verifyOfflineSignedKey,
   detectTier,
   maskLicenseKey,
   isLicenseCacheActive,

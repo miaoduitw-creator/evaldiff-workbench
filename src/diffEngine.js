@@ -972,7 +972,7 @@ function generateHtmlReport(diffResult, reviews = {}, options = {}) {
 </head>
 <body>
   <h1>${escapeHtml(title)}</h1>
-  <div class="meta">Generated 100% locally by EvalDiff v0.5.1 · ${escapeHtml(generatedAt)} · Zero Prompt Uploads · Read-Only Analysis</div>
+  <div class="meta">Generated 100% locally by EvalDiff v0.5.2 · ${escapeHtml(generatedAt)} · Zero Prompt Uploads · Read-Only Analysis</div>
   ${ciBannerHtml}
   ${previewBannerHtml}
   ${missingBannerHtml}

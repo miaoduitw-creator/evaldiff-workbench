@@ -17,6 +17,9 @@ const {
   POLAR_VALIDATE_URL,
   POLAR_API_VERSION,
   LICENSE_STATE_KEY,
+  APPSUMO_ED25519_PUBLIC_KEY_SPKI_B64,
+  APPSUMO_TIER_LABEL,
+  verifyOfflineSignedKey,
   getCachedLicenseStatus,
   activateLicenseKey,
   validateLicenseKey,
@@ -980,6 +983,109 @@ test('13. v0.5.1 GitHub Actions Marketplace action.yml metadata, zero input-inje
     assert.ok(!outContent.includes(fakeSecretKey), 'license-key must NEVER leak into GITHUB_OUTPUT');
     assert.ok(!sumContent.includes(fakeSecretKey), 'license-key must NEVER leak into GITHUB_STEP_SUMMARY');
     assert.ok(!sumContent.includes('SECRET_IN_'), 'Raw inputs must NEVER leak into GITHUB_STEP_SUMMARY');
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test('14. v0.5.2 Zero-dependency Ed25519 offline license verification (AppSumo EVD-AS-*) works 100% offline & rejects 1-char tamper', async () => {
+  const crypto = require('crypto');
+
+  // 14a. Embedded production Ed25519 public key is valid SPKI DER and rejects forged keys
+  const prodPub = crypto.createPublicKey({
+    key: Buffer.from(APPSUMO_ED25519_PUBLIC_KEY_SPKI_B64, 'base64'),
+    format: 'der',
+    type: 'spki'
+  });
+  assert.equal(prodPub.asymmetricKeyType, 'ed25519');
+
+  // Generate an ephemeral Ed25519 keypair in memory for cryptographic unit testing (zero real codes in repo)
+  const { publicKey: testPub, privateKey: testPriv } = crypto.generateKeyPairSync('ed25519');
+  const testId = 'TEST8899';
+  const validSig = crypto.sign(null, Buffer.from(`EVD-AS:${testId}`, 'utf8'), testPriv).toString('base64url');
+  const validKey = `EVD-AS-${testId}-${validSig}`;
+
+  // Forged against production public key MUST fail
+  assert.equal(verifyOfflineSignedKey(validKey).ok, false);
+  assert.equal(verifyOfflineSignedKey(validKey).error, 'Invalid AppSumo license key signature.');
+
+  // Valid against matching test public key MUST pass
+  const okCheck = verifyOfflineSignedKey(validKey, { publicKey: testPub });
+  assert.equal(okCheck.ok, true);
+  assert.equal(okCheck.id, testId);
+  assert.equal(okCheck.tier, APPSUMO_TIER_LABEL);
+
+  // Flip 1 char in signature -> immediately rejected
+  const lastChar = validSig.slice(-1);
+  const flippedChar = lastChar === 'A' ? 'B' : 'A';
+  const tamperedSigKey = `EVD-AS-${testId}-${validSig.slice(0, -1)}${flippedChar}`;
+  assert.equal(verifyOfflineSignedKey(tamperedSigKey, { publicKey: testPub }).ok, false);
+
+  // Flip 1 char in ID -> immediately rejected
+  const tamperedIdKey = `EVD-AS-TEST8890-${validSig}`;
+  assert.equal(verifyOfflineSignedKey(tamperedIdKey, { publicKey: testPub }).ok, false);
+
+  // 14b. VS Code activateLicenseKey + validateLicenseKey under complete network outage (fetchImpl throws)
+  const storage = createMockStorage();
+  const offlineFetch = () => {
+    throw new Error('offline');
+  };
+
+  const actFail = await activateLicenseKey(tamperedSigKey, {
+    storage,
+    fetchImpl: offlineFetch,
+    publicKey: testPub
+  });
+  assert.equal(actFail.ok, false);
+  assert.equal(actFail.error, 'Invalid AppSumo license key signature.');
+  assert.equal(getCachedLicenseStatus(storage).isPro, false);
+
+  const actOk = await activateLicenseKey(validKey, {
+    storage,
+    fetchImpl: offlineFetch,
+    publicKey: testPub,
+    nowMs: Date.parse('2026-12-15T00:00:00.000Z')
+  });
+  assert.equal(actOk.ok, true);
+  assert.equal(actOk.record.tier, 'Solo Pro (AppSumo Lifetime)');
+  assert.equal(actOk.record.status, 'granted');
+  assert.equal(actOk.record.activationId, `offline-${testId}`);
+  assert.equal(actOk.record.expiresAt, null);
+
+  const cached = getCachedLicenseStatus(storage);
+  assert.equal(cached.isPro, true);
+  assert.equal(cached.tier, 'Solo Pro (AppSumo Lifetime)');
+
+  const reval = await validateLicenseKey(storage, {
+    fetchImpl: offlineFetch,
+    publicKey: testPub
+  });
+  assert.equal(reval.ok, true);
+  assert.equal(reval.record.tier, 'Solo Pro (AppSumo Lifetime)');
+
+  // 14c. CLI isCliProLicensed validates EVD-AS-* offline and rejects tampered EVD-AS-* keys
+  const cliOk = isCliProLicensed({ EVALDIFF_LICENSE_KEY: validKey }, { publicKey: testPub });
+  assert.equal(cliOk.isPro, true);
+  assert.equal(cliOk.tier, 'Solo Pro (AppSumo Lifetime)');
+
+  const cliBad = isCliProLicensed({ EVALDIFF_LICENSE_KEY: tamperedSigKey }, { publicKey: testPub });
+  assert.equal(cliBad.isPro, false);
+
+  // 14d. End-to-end CLI --html-report MUST reject forged EVD-AS-* key (falls back to 10-case Free preview)
+  const demoBase = path.join(__dirname, 'samples', 'demo_65_baseline.jsonl');
+  const demoCand = path.join(__dirname, 'samples', 'demo_65_candidate.jsonl');
+  const gateCli = path.join(__dirname, 'bin', 'evaldiff-gate.js');
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'evaldiff_appsumo_cli_'));
+  const htmlPath = path.join(tmpDir, 'forged.html');
+  try {
+    execFileSync(
+      process.execPath,
+      [gateCli, demoBase, demoCand, '--max-regressions', '20', '--max-score-drop', '0.5', '--html-report', htmlPath],
+      { encoding: 'utf8', env: { ...process.env, EVALDIFF_LICENSE_KEY: validKey } }
+    );
+    const html = fs.readFileSync(htmlPath, 'utf8');
+    const rowCount = (html.match(/class="eval-row /g) || []).length;
+    assert.equal(rowCount, 10, 'Forged EVD-AS-* key must NOT unlock unlimited CLI HTML report');
   } finally {
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }

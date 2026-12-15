@@ -2,6 +2,11 @@
 
 All notable changes to **EvalDiff — JSONL, Promptfoo & LLM Eval Diff** are documented here.
 
+## [0.5.2] - 2026-12-15
+
+### Added
+- **Zero-Dependency Ed25519 Offline License Verification (`EVD-AS-*`)**: Added cryptographic offline signature verification (`verifyOfflineSignedKey`) using Node's built-in `crypto` module for AppSumo Lifetime Deal keys (`EVD-AS-<8-CHAR-ID>-<base64url-sig>`). Activates and re-validates in both VS Code / Cursor and CLI (`EVALDIFF_LICENSE_KEY` for `--html-report`) with **zero network calls**, while preserving 100% backward compatibility with Polar.sh licenses.
+
 ## [0.5.1] - 2026-12-14
 
 ### Added

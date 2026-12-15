@@ -118,8 +118,8 @@ async function activateLicenseFlow(context) {
   const state = getRuntimeState(context);
   const keyInput = await vscode.window.showInputBox({
     title: 'EvalDiff: Activate Pro License Key',
-    prompt: '100% local JSONL processing (zero prompt uploads). Your Polar.sh license key validates once online, then caches offline in VS Code globalState.',
-    placeHolder: 'EVD-SOLO-XXXX-XXXX or EVD-TEAM-XXXX-XXXX',
+    prompt: '100% local JSONL processing (zero prompt uploads). Polar.sh keys validate once online then cache offline; AppSumo EVD-AS-* keys verify 100% offline via Ed25519.',
+    placeHolder: 'EVD-SOLO-XXXX-XXXX, EVD-TEAM-XXXX-XXXX, or EVD-AS-...',
     ignoreFocusOut: true
   });
 
@@ -568,7 +568,7 @@ function buildDiffWebviewHtml(isPro, tierLabel) {
     <div>
       <div class="title-row">
         <span class="title">EvalDiff — AI Eval Regression Workbench</span>
-        <span class="tier-pill">v0.5.1 · ${safeTier}</span>
+        <span class="tier-pill">v0.5.2 · ${safeTier}</span>
         <span class="privacy-pill">100% Local JSONL · Zero Prompt Uploads</span>
       </div>
       <div class="subtitle" id="filesSubtitle">Loading read-only streaming diff...</div>
